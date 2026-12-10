@@ -112,6 +112,21 @@ class Configuration {
 
   /// Mobile (iOS and Android) specific
   ///
+  /// Whether the project's remote config can change autocapture. The native
+  /// SDKs fetch remote config, and its autocapture settings override this
+  /// configuration field by field.
+  ///
+  /// Turning it off stops remote config from changing any autocapture:
+  /// Flutter's tap capture, and the native SDK's sessions, app lifecycles
+  /// and deep links, because the native SDKs use one switch for all of
+  /// autocapture. This configuration then applies as set.
+  ///
+  /// On web, [fetchRemoteConfig] decides whether the Browser SDK fetches
+  /// remote config at all.
+  bool enableAutocaptureRemoteConfig;
+
+  /// Mobile (iOS and Android) specific
+  ///
   /// Flushing of unsent events on app close.
   bool flushEventsOnClose;
 
@@ -230,6 +245,7 @@ class Configuration {
     DefaultTrackingOptions? defaultTracking,
     TrackingOptions? trackingOptions,
     this.enableCoppaControl = false,
+    this.enableAutocaptureRemoteConfig = true,
     this.flushEventsOnClose = true,
     this.identifyBatchIntervalMillis = Constants.identifyBatchIntervalMillis,
     this.migrateLegacyData = true,
@@ -308,6 +324,7 @@ class Configuration {
       'defaultTracking': defaultTracking.toMap(),
       'trackingOptions': trackingOptions.toMap(),
       'enableCoppaControl': enableCoppaControl,
+      'enableAutocaptureRemoteConfig': enableAutocaptureRemoteConfig,
       'flushEventsOnClose': flushEventsOnClose,
       'identifyBatchIntervalMillis': identifyBatchIntervalMillis,
       'migrateLegacyData': migrateLegacyData,

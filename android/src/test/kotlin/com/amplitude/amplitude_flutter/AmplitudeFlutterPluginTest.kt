@@ -100,6 +100,7 @@ class AmplitudeFlutterPluginTest {
                 "idfv" to true
             ),
             "enableCoppaControl" to false,
+            "enableAutocaptureRemoteConfig" to true,
             "flushEventsOnClose" to true,
             "identifyBatchIntervalMillis" to 30 * 1000,
             "migrateLegacyData" to true,
@@ -216,6 +217,18 @@ class AmplitudeFlutterPluginTest {
         plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
 
         assertEquals(emptySet<AutocaptureOption>(), autocaptureOf())
+    }
+
+    @Test
+    fun initPassesEnableAutocaptureRemoteConfig() {
+        testConfigurationMap["enableAutocaptureRemoteConfig"] = false
+        plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
+
+        val amp = AmplitudeFlutterPlugin.getAmplitudeInstanceById("\$default_instance")!!
+        assertEquals(
+            false,
+            (amp.configuration as com.amplitude.android.Configuration).enableAutocaptureRemoteConfig
+        )
     }
 
     @Test

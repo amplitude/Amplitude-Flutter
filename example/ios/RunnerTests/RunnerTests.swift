@@ -67,4 +67,42 @@ class RunnerTests: XCTestCase {
     XCTAssertNil(plugin.instances[instanceName], "no instance should be created when init fails")
   }
 
+  /// Each instance forwards remote config through one subscription, made on
+  /// its own client; re-init with the same name replaces it.
+  func testInitSubscribesToRemoteConfigOncePerInstanceName() {
+    let instanceName = "test_remote_config_\(UUID().uuidString)"
+    let plugin = SwiftAmplitudeFlutterPlugin()
+    let call = FlutterMethodCall(
+      methodName: "init",
+      arguments: ["apiKey": "test-api-key", "instanceName": instanceName]
+    )
+
+    plugin.handle(call) { _ in }
+    let first = plugin.remoteConfigSubscriptions[instanceName]
+    plugin.handle(call) { _ in }
+    let second = plugin.remoteConfigSubscriptions[instanceName]
+
+    XCTAssertEqual(plugin.remoteConfigSubscriptions.count, 1)
+    XCTAssertNotNil(first)
+    XCTAssertNotNil(second)
+    XCTAssertTrue(second?.client === plugin.instances[instanceName]?.amplitudeContext.remoteConfigClient)
+    XCTAssertFalse(first?.client === second?.client, "re-init should subscribe on the new instance's client")
+  }
+  /// With autocapture remote config off, the native SDK gets it off and the
+  /// plugin forwards nothing to Dart.
+  func testInitWithAutocaptureRemoteConfigOffDoesNotSubscribe() {
+    let instanceName = "test_remote_config_off_\(UUID().uuidString)"
+    let plugin = SwiftAmplitudeFlutterPlugin()
+    plugin.handle(FlutterMethodCall(
+      methodName: "init",
+      arguments: [
+        "apiKey": "test-api-key",
+        "instanceName": instanceName,
+        "enableAutocaptureRemoteConfig": false,
+      ]
+    )) { _ in }
+
+    XCTAssertEqual(plugin.instances[instanceName]?.configuration.enableAutoCaptureRemoteConfig, false)
+    XCTAssertNil(plugin.remoteConfigSubscriptions[instanceName])
+  }
 }
