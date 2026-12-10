@@ -21,8 +21,10 @@ module.exports = {
     [
       "semantic-release-replace-plugin",
       {
+        // Every replacement targets a literal path, so skip glob expansion.
         "replacements": [
           {
+            "disableGlobs": true,
             "files": ["pubspec.yaml"],
             "from": "version: .*",
             "to": "version: ${nextRelease.version}",
@@ -37,6 +39,7 @@ module.exports = {
             "countMatches": true
           },
           {
+            "disableGlobs": true,
             "files": ["lib/constants.dart"],
             "from": "static const packageVersion = '.*';",
             "to": "static const packageVersion = '${nextRelease.version}';",
@@ -51,6 +54,7 @@ module.exports = {
             "countMatches": true
           },
           {
+            "disableGlobs": true,
             "files": ["example/pubspec.lock"],
             "from": /(amplitude_flutter:(.|\n)*?)version: ".*"/,
             "to": "$1version: \"${nextRelease.version}\"",
