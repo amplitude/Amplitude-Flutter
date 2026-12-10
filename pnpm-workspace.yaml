@@ -1,0 +1,7 @@
+minimumReleaseAge: 10080
+trustPolicy: no-downgrade
+
+overrides:
+  # This SDK publishes through Flutter. The release configuration does not use the npm plugin.
+  'semantic-release>@semantic-release/npm': '-'
+  'replace-in-file>glob': 14.0.7
