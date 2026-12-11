@@ -15,6 +15,11 @@ import 'src/interaction/observed_routes.dart';
 class Amplitude {
   Configuration configuration;
   MethodChannel _channel = const MethodChannel('amplitude_flutter');
+
+  /// The `key` the plugin sends with the `autocapture` block. The plugin maps
+  /// it to its platform's remote config path, so Dart never sees the path.
+  static const _autocaptureKey = 'autocapture';
+
   FlutterElementInteractions? _elementInteractions;
 
   /// Whether the platform SDK has completed initialization successfully.
@@ -95,10 +100,6 @@ class Amplitude {
         throw MissingPluginException();
     }
   }
-
-  /// The `key` the plugin sends with the `autocapture` block. The plugin maps
-  /// it to its platform's remote config path, so Dart never sees the path.
-  static const _autocaptureKey = 'autocapture';
 
   /// Applies `{"instanceName": String, "key": String, "config": Map or
   /// null}`: the remote config the plugin forwards under one key. Other keys
