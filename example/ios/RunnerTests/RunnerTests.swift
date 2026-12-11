@@ -67,4 +67,20 @@ class RunnerTests: XCTestCase {
     XCTAssertNil(plugin.instances[instanceName], "no instance should be created when init fails")
   }
 
+  /// `enableAutocaptureRemoteConfig` from Dart reaches the native SDK, which
+  /// takes it only in its initializer.
+  func testInitPassesEnableAutocaptureRemoteConfig() {
+    let instanceName = "test_remote_config_off_\(UUID().uuidString)"
+
+    let amplitude = initPlugin(
+      arguments: [
+        "apiKey": "test-api-key",
+        "instanceName": instanceName,
+        "enableAutocaptureRemoteConfig": false,
+      ],
+      instanceName: instanceName
+    )
+
+    XCTAssertEqual(amplitude?.configuration.enableAutoCaptureRemoteConfig, false)
+  }
 }

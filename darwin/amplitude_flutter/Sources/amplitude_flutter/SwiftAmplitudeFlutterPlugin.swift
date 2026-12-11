@@ -220,11 +220,16 @@ internal var pluginInstance: SwiftAmplitudeFlutterPlugin?
             }
         }()
 
+        // Amplitude-Swift takes this one only in the initializer; it has no setter.
+        let enableAutoCaptureRemoteConfig = args["enableAutocaptureRemoteConfig"] as? Bool
+            ?? Configuration.Defaults.enableAutoCaptureRemoteConfig
+
         let configuration = Configuration(
             apiKey: apiKey,
             instanceName: instanceName,
             autocapture: autocaptureOptions,
-            migrateLegacyData: migrateLegacyData)
+            migrateLegacyData: migrateLegacyData,
+            enableAutoCaptureRemoteConfig: enableAutoCaptureRemoteConfig)
 
         if let flushQueueSize = args["flushQueueSize"] as? Int {
             configuration.flushQueueSize = flushQueueSize

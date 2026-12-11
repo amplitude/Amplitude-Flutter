@@ -302,6 +302,8 @@ class AmplitudeFlutterPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
             builder.trackingOptions = convertMapToTrackingOptions(map)
         }
         call.argument<Boolean>("enableCoppaControl")?.let { builder.enableCoppaControl = it }
+        call.argument<Boolean>("enableAutocaptureRemoteConfig")
+            ?.let { builder.enableAutocaptureRemoteConfig = it }
         call.argument<Boolean>("flushEventsOnClose")?.let { builder.flushEventsOnClose = it }
         call.argument<Number>("identifyBatchIntervalMillis")
             ?.let { builder.identifyBatchIntervalMillis = it.toLong() }
