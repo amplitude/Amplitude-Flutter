@@ -11,7 +11,8 @@ library;
 /// **EXPERIMENTAL**: may change or be removed without notice.
 ///
 /// Switches for features that are still being tried out. Each is off by
-/// default, so an app only gets them by setting them here.
+/// default, and the SDK has no remote config yet to turn them off in the
+/// field, so an app only gets them by setting them here.
 abstract final class AmplitudeExperimental {
   /// Whether element interactions are captured on iOS and Android.
   ///
@@ -19,10 +20,7 @@ abstract final class AmplitudeExperimental {
   /// sends nothing new on mobile. When true, an Amplitude instance whose
   /// configuration enables element interactions sends an
   /// `[Amplitude] Element Interacted` event for each tap on a control on iOS
-  /// and Android, with no wrapper widget. Web is unaffected. On iOS, the
-  /// project's remote config overrides the configuration: its
-  /// `elementInteractions` can turn taps on or off, unless
-  /// `Configuration.enableAutocaptureRemoteConfig` is false.
+  /// and Android, with no wrapper widget. Web is unaffected.
   ///
   /// Only these strings are read: a Material or Cupertino button's text,
   /// `Semantics` labels, tooltips and `Semantics.identifier`. Other text,

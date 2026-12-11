@@ -9,27 +9,9 @@ import AmplitudeSwift
 
 internal var pluginInstance: SwiftAmplitudeFlutterPlugin?
 
-// Unchecked: Flutter calls `handle` and `detachFromEngine` on the main thread,
-// and the remote config callback hops there before touching any state.
-@objc public class SwiftAmplitudeFlutterPlugin: NSObject, FlutterPlugin, @unchecked Sendable {
+@objc public class SwiftAmplitudeFlutterPlugin: NSObject, FlutterPlugin {
     var instances: [String: Amplitude] = [:]
     static let methodChannelName = "amplitude_flutter"
-
-    /// The channel to Dart, used to forward remote config.
-    var channel: FlutterMethodChannel?
-
-    /// A remote config subscription, with the client that made it, so it can
-    /// be ended. A callback checks `id` to tell whether it still belongs to
-    /// the current subscription.
-    struct RemoteConfigSubscription {
-        let id: UUID
-        let client: RemoteConfigClient
-        let token: RemoteConfigClient.RemoteConfigSubscription
-    }
-
-    /// Each instance's remote config subscription, ended when the instance is
-    /// replaced or the plugin detaches.
-    var remoteConfigSubscriptions: [String: RemoteConfigSubscription] = [:]
 
     /// Returns an Amplitude instance by its instance name.
     /// This method is intended to be used by other Amplitude SDKs to be able to
@@ -53,56 +35,12 @@ internal var pluginInstance: SwiftAmplitudeFlutterPlugin?
         #endif
         let channel = FlutterMethodChannel(name: methodChannelName, binaryMessenger: messenger)
         let instance = SwiftAmplitudeFlutterPlugin()
-        instance.channel = channel
         registrar.addMethodCallDelegate(instance, channel: channel)
         pluginInstance = instance
     }
 
     public func detachFromEngine(for registrar: FlutterPluginRegistrar) {
-        for subscription in remoteConfigSubscriptions.values {
-            subscription.client.unsubscribe(subscription.token)
-        }
-        remoteConfigSubscriptions.removeAll()
         pluginInstance = nil
-    }
-
-    /// The remote config Dart follows: the `key` the message to Dart carries,
-    /// and the path the plugin subscribes to, the one native iOS autocapture
-    /// follows. Dart only knows the key.
-    static let autocaptureRemoteConfig = (key: "autocapture", path: "analyticsSDK.iosSDK.autocapture")
-
-    /// Forwards the `autocapture` block of the native SDK's remote config to
-    /// Dart, which captures taps and can't read remote config itself, unless
-    /// the instance turned off autocapture remote config. Ends any earlier
-    /// subscription for the same instance name either way.
-    ///
-    /// The callback runs on the client's own queue; Flutter's channel must be
-    /// used on the main thread. `unsubscribe` takes effect later, so a
-    /// callback from a replaced instance can still arrive and is dropped.
-    func forwardAutocaptureRemoteConfig(_ amplitude: Amplitude) {
-        let name = amplitude.configuration.instanceName
-        if let existing = remoteConfigSubscriptions.removeValue(forKey: name) {
-            existing.client.unsubscribe(existing.token)
-        }
-        guard amplitude.configuration.enableAutoCaptureRemoteConfig else {
-            return
-        }
-        let client = amplitude.amplitudeContext.remoteConfigClient
-        let (key, path) = Self.autocaptureRemoteConfig
-        let id = UUID()
-        let token = client.subscribe(key: path, deliveryMode: .all) { [weak self] config, source, _ in
-            DispatchQueue.main.async {
-                guard let self, self.remoteConfigSubscriptions[name]?.id == id else {
-                    return
-                }
-                self.instances[name]?.logger?.debug(message: "Forwarding remote config for \(path) (\(source)): \(String(describing: config))")
-                self.channel?.invokeMethod(
-                    "remoteConfig",
-                    arguments: ["instanceName": name, "key": key, "config": config as Any? ?? NSNull()]
-                )
-            }
-        }
-        remoteConfigSubscriptions[name] = RemoteConfigSubscription(id: id, client: client, token: token)
     }
 
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -128,7 +66,6 @@ internal var pluginInstance: SwiftAmplitudeFlutterPlugin?
                 return
             }
             instances[amplitude.configuration.instanceName] = amplitude
-            forwardAutocaptureRemoteConfig(amplitude)
 
             // Set library
             amplitude.add(

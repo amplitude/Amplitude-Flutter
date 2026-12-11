@@ -7,7 +7,6 @@ import 'package:amplitude_flutter/configuration.dart';
 import 'package:amplitude_flutter/events/base_event.dart';
 import 'package:amplitude_flutter/experimental.dart';
 import 'package:amplitude_flutter/observers/amplitude_navigator_observer.dart';
-import 'package:amplitude_flutter/src/interaction/flutter_element_interactions.dart';
 import 'package:amplitude_flutter/src/interaction/observed_routes.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -232,91 +231,6 @@ void main() {
       expect(trackCount(second), 1);
     });
 
-    group('remote config from the platform', () {
-      const autocaptureKey = 'autocapture';
-
-      /// The `autocapture` block of a real `config_group=ios` response.
-      const fetched = {
-        'frustrationInteractions': {'enabled': false},
-        'sessions': true,
-        'elementInteractions': true,
-      };
-
-      /// The handler the instance installed on [channel] for platform calls.
-      Future<dynamic> Function(MethodCall) handlerOf(
-              MockMethodChannel channel) =>
-          verify(channel.setMethodCallHandler(captureAny)).captured.single
-              as Future<dynamic> Function(MethodCall);
-
-      /// Calls the handler on [channel] with the config the plugin forwards
-      /// under [key], `autocapture` unless given, as the iOS plugin does.
-      Future<void> Function(Object?, {String key}) forwarder(
-          MockMethodChannel channel) {
-        final handler = handlerOf(channel);
-        return (config, {key = autocaptureKey}) =>
-            handler(MethodCall('remoteConfig', {
-              'instanceName': instanceName,
-              'key': key,
-              'config': config,
-            }));
-      }
-
-      testWidgets('turns capture off and back on', (t) async {
-        final ready = Completer<void>()..complete();
-        final channel = channelReplyingTo(ready);
-        await Amplitude(config(), channel).isBuilt;
-        final forward = forwarder(channel);
-        await t.pumpWidget(button());
-
-        await forward({...fetched, 'elementInteractions': false});
-        await t.tap(find.byKey(const Key('b')));
-        await t.pump();
-        verifyNever(channel.invokeMethod('track', any));
-
-        await forward(fetched);
-        await t.tap(find.byKey(const Key('b')));
-        await t.pump();
-        expect(trackCount(channel), 1);
-      });
-
-      // Sent when the key is missing, or a fetch failed with nothing cached.
-      testWidgets('a null config changes nothing', (t) async {
-        final ready = Completer<void>()..complete();
-        final channel = channelReplyingTo(ready);
-        await Amplitude(config(), channel).isBuilt;
-        final forward = forwarder(channel);
-        await t.pumpWidget(button());
-
-        await forward({...fetched, 'elementInteractions': false});
-        await forward(null);
-        await t.tap(find.byKey(const Key('b')));
-        await t.pump();
-        verifyNever(channel.invokeMethod('track', any));
-      });
-
-      testWidgets('config for another key changes nothing', (t) async {
-        final ready = Completer<void>()..complete();
-        final channel = channelReplyingTo(ready);
-        await Amplitude(config(), channel).isBuilt;
-        final forward = forwarder(channel);
-        await t.pumpWidget(button());
-
-        await forward({...fetched, 'elementInteractions': false},
-            key: 'sessionReplay');
-        await t.tap(find.byKey(const Key('b')));
-        await t.pump();
-        expect(trackCount(channel), 1);
-      });
-
-      test('an unknown method is reported as not implemented', () async {
-        final channel = channelReplyingTo(Completer<void>()..complete());
-        Amplitude(config(), channel);
-
-        expect(handlerOf(channel)(const MethodCall('unknown')),
-            throwsA(isA<MissingPluginException>()));
-      });
-    });
-
     group('Screen Name', () {
       /// The Screen Name of each Element Interacted event, in tap order.
       List<String?> screens(MockMethodChannel channel) => tracked(channel)
@@ -493,39 +407,26 @@ void main() {
         expect(observedRoutes[amplitude]!.pages(), hasLength(1));
       });
 
-      testWidgets("the observer keeps no routes for an app that didn't opt in",
-          (t) async {
-        AmplitudeExperimental.mobileElementInteractions = false;
-        final channel = channelReplyingTo(Completer<void>()..complete());
-        final amplitude = Amplitude(config(), channel);
-        await amplitude.isBuilt;
-        await t
-            .pumpWidget(app(observer: AmplitudeNavigatorObserver(amplitude)));
-        await t.tap(find.byKey(const Key('push')));
-        await t.pumpAndSettle();
-        expect(observedRoutes[amplitude], isNull);
-      });
-
-      // Remote config can turn taps on later, and they need the Screen Name.
-      testWidgets(
-          'a tap after remote config turns capture on has a Screen Name',
-          (t) async {
-        final channel = channelReplyingTo(Completer<void>()..complete());
-        final amplitude = Amplitude(
-            config(autocapture: const AutocaptureDisabled()), channel);
-        await amplitude.isBuilt;
-        await t
-            .pumpWidget(app(observer: AmplitudeNavigatorObserver(amplitude)));
-        await t.tap(find.byKey(const Key('home')));
-        await t.pump();
-        verifyNever(channel.invokeMethod('track', any));
-
-        FlutterElementInteractions.applyRemoteConfig(
-            instanceName, {'elementInteractions': true});
-        await t.tap(find.byKey(const Key('home')));
-        await t.pump();
-        expect(screens(channel), ['/']);
-      });
+      final notCapturing = <String, Amplitude Function(MockMethodChannel)>{
+        "an app that didn't opt in": (channel) {
+          AmplitudeExperimental.mobileElementInteractions = false;
+          return Amplitude(config(), channel);
+        },
+        'element interactions turned off': (channel) => Amplitude(
+            config(autocapture: const AutocaptureDisabled()), channel),
+      };
+      for (final MapEntry(key: name, value: create) in notCapturing.entries) {
+        testWidgets('the observer keeps no routes for $name', (t) async {
+          final channel = channelReplyingTo(Completer<void>()..complete());
+          final amplitude = create(channel);
+          await amplitude.isBuilt;
+          await t
+              .pumpWidget(app(observer: AmplitudeNavigatorObserver(amplitude)));
+          await t.tap(find.byKey(const Key('push')));
+          await t.pumpAndSettle();
+          expect(observedRoutes[amplitude], isNull);
+        });
+      }
 
       for (final observed in [false, true]) {
         testWidgets(

@@ -86,23 +86,12 @@ void main() {
     };
     for (final MapEntry(key: name, value: (autocapture, mobile))
         in cases.entries) {
-      // Set up either way on mobile, so remote config can turn taps on; web
-      // keeps the Browser SDK's DOM capture.
-      test('$name sets up capture on mobile only', () {
-        expect(capture([], configuration: config(autocapture: autocapture)),
-            kIsWeb ? isNull : isNotNull);
-      });
-      testWidgets(
-          '$name ${mobile ? 'captures' : "doesn't capture"} taps without '
-          'remote config',
-          skip: kIsWeb, (t) async {
-        final sent = <BaseEvent>[];
-        capture(sent, configuration: config(autocapture: autocapture));
-        await t.pumpWidget(buttons());
-
-        await t.tap(find.byKey(const Key('on')));
-        await t.pump();
-        expect(sent, hasLength(mobile ? 1 : 0));
+      test('$name ${mobile ? 'captures' : "doesn't capture"} taps on mobile',
+          () {
+        final registered =
+            capture([], configuration: config(autocapture: autocapture));
+        // Web keeps the Browser SDK's DOM capture.
+        expect(registered, mobile && !kIsWeb ? isNotNull : isNull);
       });
       test("$name doesn't capture taps without the opt-in", () {
         AmplitudeExperimental.mobileElementInteractions = false;
@@ -252,167 +241,6 @@ void main() {
       expect(first, isEmpty);
       expect(second, isEmpty);
       expect(third, hasLength(1));
-    });
-
-    group('remote config', () {
-      Future<void> tapOn(WidgetTester t) async {
-        await t.tap(find.byKey(const Key('on')));
-        await t.pump();
-      }
-
-      testWidgets('false stops capture; true resumes it', (t) async {
-        final sent = <BaseEvent>[];
-        capture(sent);
-        await t.pumpWidget(buttons());
-
-        FlutterElementInteractions.applyRemoteConfig(
-            'test', {'elementInteractions': false});
-        await tapOn(t);
-        expect(sent, isEmpty);
-
-        FlutterElementInteractions.applyRemoteConfig(
-            'test', {'elementInteractions': true});
-        await tapOn(t);
-        expect(sent, hasLength(1));
-      });
-
-      testWidgets(
-          'a block without a boolean elementInteractions changes nothing',
-          (t) async {
-        final sent = <BaseEvent>[];
-        capture(sent);
-        await t.pumpWidget(buttons());
-
-        FlutterElementInteractions.applyRemoteConfig(
-            'test', {'elementInteractions': false});
-        FlutterElementInteractions.applyRemoteConfig('test', {});
-        FlutterElementInteractions.applyRemoteConfig(
-            'test', {'elementInteractions': null});
-        FlutterElementInteractions.applyRemoteConfig('test', {
-          'elementInteractions': {'enabled': true}
-        });
-        await tapOn(t);
-        expect(sent, isEmpty);
-      });
-
-      testWidgets('the last value wins: cached false, then fetched true',
-          (t) async {
-        final sent = <BaseEvent>[];
-        capture(sent);
-        await t.pumpWidget(buttons());
-
-        FlutterElementInteractions.applyRemoteConfig(
-            'test', {'elementInteractions': false});
-        FlutterElementInteractions.applyRemoteConfig(
-            'test', {'elementInteractions': true});
-        await tapOn(t);
-        expect(sent, hasLength(1));
-      });
-
-      for (final local in [
-        const AutocaptureEnabled(),
-        const AutocaptureDisabled()
-      ]) {
-        testWidgets('opting out wins over true, locally $local', (t) async {
-          final sent = <BaseEvent>[];
-          capture(sent,
-              configuration: config(optOut: true, autocapture: local));
-          await t.pumpWidget(buttons());
-
-          FlutterElementInteractions.applyRemoteConfig(
-              'test', {'elementInteractions': true});
-          await tapOn(t);
-          expect(sent, isEmpty);
-        });
-      }
-
-      testWidgets("true during init doesn't start capture before init",
-          (t) async {
-        final sent = <BaseEvent>[];
-        capture(sent, isBuilt: Completer<bool>().future);
-        await t.pumpWidget(buttons());
-
-        FlutterElementInteractions.applyRemoteConfig(
-            'test', {'elementInteractions': true});
-        await tapOn(t);
-        expect(sent, isEmpty);
-      });
-
-      testWidgets('true turns on capture the app left off; false stops it',
-          (t) async {
-        final sent = <BaseEvent>[];
-        capture(sent,
-            configuration: config(autocapture: const AutocaptureDisabled()));
-        await t.pumpWidget(buttons());
-        await tapOn(t);
-        expect(sent, isEmpty);
-
-        FlutterElementInteractions.applyRemoteConfig(
-            'test', {'elementInteractions': true});
-        await tapOn(t);
-        expect(sent, hasLength(1));
-
-        FlutterElementInteractions.applyRemoteConfig(
-            'test', {'elementInteractions': false});
-        await tapOn(t);
-        expect(sent, hasLength(1));
-      });
-
-      testWidgets('a block without a boolean keeps the local setting off',
-          (t) async {
-        final sent = <BaseEvent>[];
-        capture(sent,
-            configuration: config(autocapture: const AutocaptureDisabled()));
-        await t.pumpWidget(buttons());
-
-        FlutterElementInteractions.applyRemoteConfig('test', {});
-        await tapOn(t);
-        expect(sent, isEmpty);
-      });
-
-      testWidgets("true can't turn on capture without the opt-in", (t) async {
-        AmplitudeExperimental.mobileElementInteractions = false;
-        final sent = <BaseEvent>[];
-        expect(capture(sent), isNull);
-        await t.pumpWidget(buttons());
-
-        FlutterElementInteractions.applyRemoteConfig(
-            'test', {'elementInteractions': true});
-        await tapOn(t);
-        expect(sent, isEmpty);
-      });
-
-      testWidgets('a block for another instance name changes nothing',
-          (t) async {
-        final sent = <BaseEvent>[];
-        capture(sent);
-        await t.pumpWidget(buttons());
-
-        FlutterElementInteractions.applyRemoteConfig(
-            'other', {'elementInteractions': false});
-        await tapOn(t);
-        expect(sent, hasLength(1));
-      });
-
-      testWidgets('only the capture that replaced a name follows it',
-          (t) async {
-        final first = <BaseEvent>[];
-        final second = <BaseEvent>[];
-        capture(first);
-        capture(second);
-        await t.pumpWidget(buttons());
-
-        FlutterElementInteractions.applyRemoteConfig(
-            'test', {'elementInteractions': false});
-        await tapOn(t);
-        expect(second, isEmpty);
-
-        FlutterElementInteractions.applyRemoteConfig(
-            'test', {'elementInteractions': true});
-        await tapOn(t);
-        expect(first, isEmpty);
-        expect(second, hasLength(1));
-      });
     });
 
     testWidgets("doesn't make the tapped widget rebuild on navigation",
