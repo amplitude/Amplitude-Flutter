@@ -13,7 +13,10 @@ import com.amplitude.android.TrackingOptions
 import com.amplitude.android.events.IngestionMetadata
 import com.amplitude.android.events.Plan
 import com.amplitude.common.Logger
+import com.amplitude.core.RestrictedAmplitudeFeature
 import com.amplitude.core.events.BaseEvent
+import com.amplitude.core.remoteconfig.ConfigMap
+import com.amplitude.core.remoteconfig.RemoteConfigClient
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -37,11 +40,27 @@ class AmplitudeFlutterPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
 
     private lateinit var channel: MethodChannel
 
+    /**
+     * Each instance's remote config callback. The remote config client holds
+     * callbacks weakly and has no unsubscribe, so this map keeps them alive,
+     * and removing one is how it's unsubscribed.
+     */
+    @OptIn(RestrictedAmplitudeFeature::class)
+    private val remoteConfigCallbacks = mutableMapOf<String, RemoteConfigClient.RemoteConfigCallback>()
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     companion object {
         private const val methodChannelName = "amplitude_flutter"
         private const val initializationErrorCode = "amplitude_init_failed"
+
+        /**
+         * The remote config Dart follows: the key the message to Dart carries,
+         * and the path the plugin subscribes to, the one native Android
+         * autocapture follows. Dart only knows the key.
+         */
+        private const val autocaptureRemoteConfigKey = "autocapture"
+        private const val autocaptureRemoteConfigPath = "analyticsSDK.androidSDK.autocapture"
 
         /**
          * Returns an Amplitude instance by its instance name.
@@ -81,9 +100,58 @@ class AmplitudeFlutterPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
         pluginInstance = this
     }
 
+    @OptIn(RestrictedAmplitudeFeature::class)
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel.setMethodCallHandler(null)
+        remoteConfigCallbacks.clear()
         pluginInstance = null
+    }
+
+    /**
+     * Forwards the `autocapture` block of the native SDK's remote config to
+     * Dart, which captures taps and can't read remote config itself, unless
+     * the instance turned off autocapture remote config. Drops any earlier
+     * callback for the same instance name either way.
+     *
+     * The callback runs on one of the SDK's worker threads; Flutter's channel
+     * must be used on the main thread. A dropped callback can still be called
+     * until it's garbage collected, so a callback that is no longer the
+     * current one for its instance name is ignored.
+     */
+    @OptIn(RestrictedAmplitudeFeature::class)
+    private fun forwardAutocaptureRemoteConfig(amplitude: Amplitude) {
+        val name = amplitude.configuration.instanceName
+        remoteConfigCallbacks.remove(name)
+        if (!(amplitude.configuration as Configuration).enableAutocaptureRemoteConfig) {
+            return
+        }
+        // An object, not a lambda, so the callback can check that it's still current.
+        val callback = object : RemoteConfigClient.RemoteConfigCallback {
+            override fun onUpdate(config: ConfigMap?, source: RemoteConfigClient.Source, timestamp: Long?) {
+                mainHandler.post {
+                    if (remoteConfigCallbacks[name] !== this) {
+                        return@post
+                    }
+                    instances[name]?.logger?.debug(
+                        "Forwarding remote config for $autocaptureRemoteConfigPath ($source): $config"
+                    )
+                    channel.invokeMethod(
+                        "remoteConfig",
+                        mapOf(
+                            "instanceName" to name,
+                            "key" to autocaptureRemoteConfigKey,
+                            "config" to config
+                        )
+                    )
+                }
+            }
+        }
+        remoteConfigCallbacks[name] = callback
+        amplitude.remoteConfigClient.subscribe(
+            RemoteConfigClient.Key.Custom(autocaptureRemoteConfigPath),
+            RemoteConfigClient.DeliveryMode.All,
+            callback
+        )
     }
 
     override fun onMethodCall(call: MethodCall, result: Result) {
@@ -91,6 +159,7 @@ class AmplitudeFlutterPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
             val configuration = getConfiguration(call)
             val amplitude = Amplitude(configuration)
             instances += mapOf(configuration.instanceName to amplitude)
+            forwardAutocaptureRemoteConfig(amplitude)
 
             // Set library
             amplitude.add(

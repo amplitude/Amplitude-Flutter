@@ -1,18 +1,31 @@
+@file:OptIn(RestrictedAmplitudeFeature::class)
+
 package com.amplitude.amplitude_flutter
 
 import android.content.Context
 import android.os.Looper
+import com.amplitude.android.Amplitude
 import com.amplitude.android.AutocaptureOption
+import com.amplitude.core.RestrictedAmplitudeFeature
+import com.amplitude.core.remoteconfig.ConfigMap
+import com.amplitude.core.remoteconfig.RemoteConfigClient
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkConstructor
 import io.mockk.spyk
+import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,6 +33,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.nio.ByteBuffer
+import kotlin.concurrent.thread
 
 @Config(manifest=Config.NONE)
 @RunWith(RobolectricTestRunner::class)
@@ -27,6 +42,7 @@ class AmplitudeFlutterPluginTest {
     private val plugin = AmplitudeFlutterPlugin()
     private val result = spyk<MethodChannel.Result>()
     private val binding = mockk<FlutterPlugin.FlutterPluginBinding>(relaxed = true)
+    private val messenger = RecordingMessenger()
     // Use Robolectric's real application Context so the Amplitude SDK's storage
     // layer (SharedPreferences, file dirs) works as it does at runtime. A bare
     // mockk<Context>() has no answer for getSharedPreferences() and blows up.
@@ -165,9 +181,13 @@ class AmplitudeFlutterPluginTest {
         )
 
         every { binding.applicationContext } returns context
+        every { binding.binaryMessenger } returns messenger
 
         plugin.onAttachedToEngine(binding)
     }
+
+    @After
+    fun tearDown() = unmockkAll()
 
     private fun awaitInitialized() {
         val amp = AmplitudeFlutterPlugin.getAmplitudeInstanceById("\$default_instance")!!
@@ -388,4 +408,179 @@ class AmplitudeFlutterPluginTest {
         verify(exactly = 1) { result.success("flush called..") }
     }
 
+    // Remote config forwarding
+
+    @Test
+    fun initSubscribesToTheAndroidAutocapturePath() {
+        val client = useFakeRemoteConfigClient()
+        plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
+
+        assertEquals(1, client.autocaptureSubscriptions().size)
+        assertEquals(RemoteConfigClient.DeliveryMode.All, client.autocaptureSubscriptions().single().deliveryMode)
+    }
+
+    @Test
+    fun remoteConfigFromAWorkerIsSentToDartOnTheMainThread() {
+        val client = useFakeRemoteConfigClient()
+        plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
+        val config = mapOf<String, Any>("elementInteractions" to false, "sessions" to true)
+
+        onWorker { client.autocaptureSubscriptions().single().deliver(config) }
+        assertTrue(messenger.calls.isEmpty())
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf(remoteConfigCall("\$default_instance", config)), messenger.calls)
+    }
+
+    @Test
+    fun aNullRemoteConfigIsSentAsNull() {
+        val client = useFakeRemoteConfigClient()
+        plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
+
+        onWorker { client.autocaptureSubscriptions().single().deliver(null) }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf(remoteConfigCall("\$default_instance", null)), messenger.calls)
+    }
+
+    @Test
+    fun initDoesNotSubscribeWhenAutocaptureRemoteConfigIsOff() {
+        val client = useFakeRemoteConfigClient()
+        testConfigurationMap["enableAutocaptureRemoteConfig"] = false
+        plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
+
+        assertTrue(client.autocaptureSubscriptions().isEmpty())
+    }
+
+    @Test
+    fun reinitializingAnInstanceNameDropsItsOldCallback() {
+        val client = useFakeRemoteConfigClient()
+        plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
+        plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
+        val (old, current) = client.autocaptureSubscriptions()
+        val config = mapOf<String, Any>("elementInteractions" to false)
+
+        onWorker { old.deliver(config) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(messenger.calls.isEmpty())
+
+        onWorker { current.deliver(config) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(remoteConfigCall("\$default_instance", config)), messenger.calls)
+    }
+
+    @Test
+    fun reinitializingWithAutocaptureRemoteConfigOffDropsTheOldCallback() {
+        val client = useFakeRemoteConfigClient()
+        plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
+        testConfigurationMap["enableAutocaptureRemoteConfig"] = false
+        plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
+
+        onWorker { client.autocaptureSubscriptions().single().deliver(mapOf("elementInteractions" to false)) }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(messenger.calls.isEmpty())
+    }
+
+    @Test
+    fun aCallbackPendingWhenThePluginDetachesIsDropped() {
+        val client = useFakeRemoteConfigClient()
+        plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
+
+        // Delivered before the detach, run on main after it.
+        onWorker { client.autocaptureSubscriptions().single().deliver(mapOf("elementInteractions" to false)) }
+        plugin.onDetachedFromEngine(binding)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(messenger.calls.isEmpty())
+    }
+
+    @Test
+    fun eachInstanceForwardsUnderItsOwnName() {
+        val client = useFakeRemoteConfigClient()
+        plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
+        testConfigurationMap["instanceName"] = "second"
+        plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
+        val (first, second) = client.autocaptureSubscriptions()
+
+        onWorker { second.deliver(mapOf("elementInteractions" to true)) }
+        onWorker { first.deliver(mapOf("elementInteractions" to false)) }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(
+            listOf(
+                remoteConfigCall("second", mapOf("elementInteractions" to true)),
+                remoteConfigCall("\$default_instance", mapOf("elementInteractions" to false))
+            ),
+            messenger.calls
+        )
+    }
+
+    /** Makes every Amplitude built from here on use a [FakeRemoteConfigClient]. */
+    private fun useFakeRemoteConfigClient(): FakeRemoteConfigClient {
+        val client = FakeRemoteConfigClient()
+        mockkConstructor(Amplitude::class)
+        every { anyConstructed<Amplitude>().remoteConfigClient } returns client
+        return client
+    }
+
+    private fun remoteConfigCall(instanceName: String, config: ConfigMap?) = "remoteConfig" to mapOf(
+        "instanceName" to instanceName,
+        "key" to "autocapture",
+        "config" to config
+    )
+
+    /** Runs [action] on a worker thread, as the remote config client does. */
+    private fun onWorker(action: () -> Unit) {
+        val worker = thread(name = "remote-config-worker", block = action)
+        worker.join(5_000)
+        assertFalse("The worker didn't finish", worker.isAlive)
+    }
+
+    /**
+     * Records subscriptions. Unlike the real client, it holds callbacks strongly,
+     * so a test can still call one the plugin dropped.
+     */
+    private class FakeRemoteConfigClient : RemoteConfigClient {
+        class Subscription(
+            val key: RemoteConfigClient.Key,
+            val deliveryMode: RemoteConfigClient.DeliveryMode,
+            private val callback: RemoteConfigClient.RemoteConfigCallback
+        ) {
+            fun deliver(config: ConfigMap?) = callback.onUpdate(config, RemoteConfigClient.Source.REMOTE, 1L)
+        }
+
+        private val subscriptions = mutableListOf<Subscription>()
+
+        /** The plugin's subscriptions, without the native SDK's own. */
+        fun autocaptureSubscriptions() = synchronized(subscriptions) {
+            subscriptions.filter {
+                it.key == RemoteConfigClient.Key.Custom("analyticsSDK.androidSDK.autocapture")
+            }
+        }
+
+        override fun subscribe(
+            key: RemoteConfigClient.Key,
+            deliveryMode: RemoteConfigClient.DeliveryMode,
+            callback: RemoteConfigClient.RemoteConfigCallback
+        ) {
+            synchronized(subscriptions) { subscriptions.add(Subscription(key, deliveryMode, callback)) }
+        }
+
+        override fun updateConfigs() {}
+    }
+
+    /** Decodes and records the method calls the plugin sends to Dart. */
+    private class RecordingMessenger : BinaryMessenger {
+        val calls = mutableListOf<Pair<String, Any?>>()
+
+        override fun send(channel: String, message: ByteBuffer?) = send(channel, message, null)
+
+        override fun send(channel: String, message: ByteBuffer?, callback: BinaryMessenger.BinaryReply?) {
+            val call = StandardMethodCodec.INSTANCE.decodeMethodCall(message!!.rewind() as ByteBuffer)
+            calls.add(call.method to call.arguments)
+        }
+
+        override fun setMessageHandler(channel: String, handler: BinaryMessenger.BinaryMessageHandler?) {}
+    }
 }

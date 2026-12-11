@@ -113,6 +113,9 @@ class AmplitudeFlutterPluginReadinessTest {
         plugin.onMethodCall(MethodCall("init", mapOf(
             "apiKey" to "test-api-key",
             "instanceName" to instanceName,
+            // The plugin is never attached here, so it has no channel to forward
+            // remote config on.
+            "enableAutocaptureRemoteConfig" to false,
         )), it)
     }
 
