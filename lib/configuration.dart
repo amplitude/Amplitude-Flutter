@@ -116,9 +116,10 @@ class Configuration {
   /// SDKs fetch remote config, and its autocapture settings override this
   /// configuration field by field.
   ///
-  /// Turning it off stops remote config from changing the native SDK's
-  /// autocapture, such as sessions, app lifecycles and deep links. This
-  /// configuration then applies as set.
+  /// Turning it off stops remote config from changing any autocapture:
+  /// Flutter's tap capture, and the native SDK's sessions, app lifecycles
+  /// and deep links, because the native SDKs use one switch for all of
+  /// autocapture. This configuration then applies as set.
   ///
   /// On web, [fetchRemoteConfig] decides whether the Browser SDK fetches
   /// remote config at all.
