@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'events/event_options.dart';
 import 'events/identify_event.dart';
@@ -78,9 +79,10 @@ class Amplitude {
   }
 
   /// Lets the native plugin forward the `autocapture` block of its remote
-  /// config, which only the native SDK fetches.
+  /// config, which only the native SDK fetches. Only the iOS plugin forwards
+  /// it; on web, the Browser SDK applies its own remote config.
   void _listenToPlatform() {
-    if (kIsWeb) return;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
     try {
       _channel.setMethodCallHandler(_handlePlatformCall);
     } catch (_) {

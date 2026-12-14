@@ -232,8 +232,10 @@ void main() {
       expect(trackCount(second), 1);
     });
 
-    group('remote config from the platform', () {
+    // Only the iOS plugin forwards remote config.
+    group('remote config from the iOS plugin', () {
       const autocaptureKey = 'autocapture';
+      final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
 
       /// The `autocapture` block of a real `config_group=ios` response.
       const fetched = {
@@ -274,7 +276,7 @@ void main() {
         await t.pump();
       }
 
-      testWidgets('turns capture off and back on', (t) async {
+      testWidgets('turns capture off and back on', variant: ios, (t) async {
         final ready = Completer<void>()..complete();
         final channel = channelReplyingTo(ready);
         await Amplitude(config(), channel).isBuilt;
@@ -293,7 +295,7 @@ void main() {
       });
 
       // Sent when the key is missing, or a fetch failed with nothing cached.
-      testWidgets('a null config changes nothing', (t) async {
+      testWidgets('a null config changes nothing', variant: ios, (t) async {
         final ready = Completer<void>()..complete();
         final channel = channelReplyingTo(ready);
         await Amplitude(config(), channel).isBuilt;
@@ -307,7 +309,8 @@ void main() {
         verifyNever(channel.invokeMethod('track', any));
       });
 
-      testWidgets('config for another key changes nothing', (t) async {
+      testWidgets('config for another key changes nothing', variant: ios,
+          (t) async {
         final ready = Completer<void>()..complete();
         final channel = channelReplyingTo(ready);
         await Amplitude(config(), channel).isBuilt;
@@ -323,7 +326,8 @@ void main() {
 
       testWidgets(
           'a block without a boolean elementInteractions changes '
-          'nothing', (t) async {
+          'nothing',
+          variant: ios, (t) async {
         final channel = await built();
         final forward = forwarder(channel);
         await t.pumpWidget(button());
@@ -340,7 +344,7 @@ void main() {
       });
 
       testWidgets('the last value wins: cached false, then fetched true',
-          (t) async {
+          variant: ios, (t) async {
         final channel = await built();
         final forward = forwarder(channel);
         await t.pumpWidget(button());
@@ -351,7 +355,8 @@ void main() {
         expect(trackCount(channel), 1);
       });
 
-      testWidgets('true turns on capture the app left off', (t) async {
+      testWidgets('true turns on capture the app left off', variant: ios,
+          (t) async {
         final channel = await built(autocapture: const AutocaptureDisabled());
         final forward = forwarder(channel);
         await t.pumpWidget(button());
@@ -364,7 +369,7 @@ void main() {
       });
 
       testWidgets('a block for another instance name changes nothing',
-          (t) async {
+          variant: ios, (t) async {
         final channel = await built();
         final forward = forwarder(channel);
         await t.pumpWidget(button());
@@ -376,7 +381,7 @@ void main() {
       });
 
       testWidgets('only the instance that replaced a name follows it',
-          (t) async {
+          variant: ios, (t) async {
         final first = await built();
         final second = await built();
         final forward = forwarder(second);
@@ -393,6 +398,8 @@ void main() {
       });
 
       test('an unknown method is reported as not implemented', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
         final channel = channelReplyingTo(Completer<void>()..complete());
         Amplitude(config(), channel);
 

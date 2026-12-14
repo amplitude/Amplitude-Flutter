@@ -9,8 +9,10 @@ import AmplitudeSwift
 
 internal var pluginInstance: SwiftAmplitudeFlutterPlugin?
 
-// Unchecked: Flutter calls `handle` and `detachFromEngine` on the main thread,
-// and the remote config callback hops there before touching any state.
+// Unchecked: Flutter calls `handle` on the main thread, its platform thread.
+// It calls `detachFromEngine` from the engine's `dealloc`, which runs on main
+// in practice. The remote config callback hops to main before touching any
+// state.
 @objc public class SwiftAmplitudeFlutterPlugin: NSObject, FlutterPlugin, @unchecked Sendable {
     var instances: [String: Amplitude] = [:]
     static let methodChannelName = "amplitude_flutter"
