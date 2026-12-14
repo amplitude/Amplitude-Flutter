@@ -19,8 +19,8 @@ abstract final class AmplitudeExperimental {
   /// sends nothing new on mobile. When true, an Amplitude instance whose
   /// configuration enables element interactions sends an
   /// `[Amplitude] Element Interacted` event for each tap on a control on iOS
-  /// and Android, with no wrapper widget. Web is unaffected. On iOS, the
-  /// project's remote config overrides the configuration: its
+  /// and Android, with no wrapper widget. Web is unaffected. On iOS and
+  /// Android, the project's remote config overrides the configuration: its
   /// `elementInteractions` can turn taps on or off, unless
   /// `Configuration.enableAutocaptureRemoteConfig` is false.
   ///
