@@ -104,14 +104,20 @@ class Amplitude {
   /// Applies `{"instanceName": String, "key": String, "config": Map or
   /// null}`: the remote config the plugin forwards under one key. Other keys
   /// are ignored.
+  ///
+  /// A boolean `elementInteractions` in the `autocapture` block turns that
+  /// instance's tap capture on or off, overriding its configuration either
+  /// way. Anything else keeps the current state, including a null config
+  /// (nothing at the path, or a failed fetch with nothing cached).
   static void _onRemoteConfig(Object? arguments) {
     if (arguments is! Map || arguments['key'] != _autocaptureKey) return;
     final instanceName = arguments['instanceName'];
     final config = arguments['config'];
-    // A null config (nothing at the path, or a failed fetch with nothing
-    // cached) keeps the current state.
-    if (instanceName is String && config is Map) {
-      FlutterElementInteractions.applyRemoteConfig(instanceName, config);
+    if (instanceName is! String || config is! Map) return;
+    final elementInteractions = config['elementInteractions'];
+    if (elementInteractions is bool) {
+      FlutterElementInteractions.registered(instanceName)
+          ?.setEnabled(elementInteractions);
     }
   }
 

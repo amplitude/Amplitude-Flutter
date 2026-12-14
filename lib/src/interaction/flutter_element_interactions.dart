@@ -20,9 +20,9 @@ import 'observed_routes.dart';
 /// tap listener at release, and the event is sent from there.
 class FlutterElementInteractions {
   FlutterElementInteractions._(Future<bool> isBuilt, this._track, this._routes,
-      {required bool optOut, required bool localEnabled})
+      {required bool optOut, required bool enabled})
       : _optOut = optOut,
-        _localEnabled = localEnabled {
+        _enabled = enabled {
     isBuilt.then((built) {
       _ready = built;
       _update();
@@ -39,9 +39,8 @@ class FlutterElementInteractions {
   /// with [AmplitudeExperimental.mobileElementInteractions].
   ///
   /// The capture is set up even when [configuration] leaves element
-  /// interactions off, so remote config can turn it on later. It listens for
-  /// taps only while they're on: the local setting until remote config says
-  /// otherwise.
+  /// interactions off, so [setEnabled] can turn it on later. It listens for
+  /// taps only while enabled, which starts as [configuration] says.
   static FlutterElementInteractions? register(
     Configuration configuration, {
     required Future<bool> isBuilt,
@@ -58,21 +57,14 @@ class FlutterElementInteractions {
       track,
       routes,
       optOut: configuration.optOut,
-      localEnabled: _capturesTaps(configuration.autocapture),
+      enabled: _capturesTaps(configuration.autocapture),
     );
   }
 
-  /// Applies the `autocapture` block of the platform SDK's remote config to
-  /// the capture for [instanceName]. A boolean `elementInteractions`
-  /// overrides the local setting, either way: true turns taps on, even for
-  /// an app that left them off, and false turns them off. Anything else
-  /// changes nothing. Opting out still wins.
-  static void applyRemoteConfig(
-      String instanceName, Map<Object?, Object?> autocapture) {
-    final enabled = autocapture['elementInteractions'];
-    if (enabled is! bool) return;
-    _registered[instanceName]?._setRemoteEnabled(enabled);
-  }
+  /// The capture for [instanceName], if one is registered: the latest one
+  /// for that name.
+  static FlutterElementInteractions? registered(String instanceName) =>
+      _registered[instanceName];
 
   /// Whether the local configuration captures taps. Any element interaction
   /// setting but disabled does: CSS fields only apply to web, and an app
@@ -102,17 +94,9 @@ class FlutterElementInteractions {
 
   bool _optOut;
 
-  /// Whether the app's own configuration captures taps.
-  final bool _localEnabled;
-
-  /// What remote config last said about element interactions; null until it
-  /// says something.
-  bool? _remoteEnabled;
-
-  /// Whether taps are on. Once remote config has said true or false, that
-  /// wins over the local setting either way; until then, the local setting
-  /// holds.
-  bool get _enabled => _remoteEnabled ?? _localEnabled;
+  /// Whether taps are captured. Starts as the configuration says; opting
+  /// out still wins.
+  bool _enabled;
 
   /// Set once replaced or stopped for good; opting back in must not restart
   /// it, or a tap would count once for each capture with this name.
@@ -138,8 +122,9 @@ class FlutterElementInteractions {
     _update();
   }
 
-  void _setRemoteEnabled(bool enabled) {
-    _remoteEnabled = enabled;
+  /// Turns tap capture on or off, whatever the configuration said.
+  void setEnabled(bool enabled) {
+    _enabled = enabled;
     _update();
   }
 

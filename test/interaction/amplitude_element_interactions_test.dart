@@ -250,15 +250,28 @@ void main() {
 
       /// Calls the handler on [channel] with the config the plugin forwards
       /// under [key], `autocapture` unless given, as the iOS plugin does.
-      Future<void> Function(Object?, {String key}) forwarder(
+      Future<void> Function(Object?, {String key, String name}) forwarder(
           MockMethodChannel channel) {
         final handler = handlerOf(channel);
-        return (config, {key = autocaptureKey}) =>
+        return (config, {key = autocaptureKey, name = instanceName}) =>
             handler(MethodCall('remoteConfig', {
-              'instanceName': instanceName,
+              'instanceName': name,
               'key': key,
               'config': config,
             }));
+      }
+
+      /// An instance with [autocapture] that finished init, and its channel.
+      Future<MockMethodChannel> built(
+          {Autocapture autocapture = const AutocaptureEnabled()}) async {
+        final channel = channelReplyingTo(Completer<void>()..complete());
+        await Amplitude(config(autocapture: autocapture), channel).isBuilt;
+        return channel;
+      }
+
+      Future<void> tap(WidgetTester t) async {
+        await t.tap(find.byKey(const Key('b')));
+        await t.pump();
       }
 
       testWidgets('turns capture off and back on', (t) async {
@@ -306,6 +319,77 @@ void main() {
         await t.tap(find.byKey(const Key('b')));
         await t.pump();
         expect(trackCount(channel), 1);
+      });
+
+      testWidgets(
+          'a block without a boolean elementInteractions changes '
+          'nothing', (t) async {
+        final channel = await built();
+        final forward = forwarder(channel);
+        await t.pumpWidget(button());
+
+        await forward({...fetched, 'elementInteractions': false});
+        await forward(<String, Object?>{});
+        await forward({...fetched, 'elementInteractions': null});
+        await forward({
+          ...fetched,
+          'elementInteractions': {'enabled': true}
+        });
+        await tap(t);
+        verifyNever(channel.invokeMethod('track', any));
+      });
+
+      testWidgets('the last value wins: cached false, then fetched true',
+          (t) async {
+        final channel = await built();
+        final forward = forwarder(channel);
+        await t.pumpWidget(button());
+
+        await forward({...fetched, 'elementInteractions': false});
+        await forward(fetched);
+        await tap(t);
+        expect(trackCount(channel), 1);
+      });
+
+      testWidgets('true turns on capture the app left off', (t) async {
+        final channel = await built(autocapture: const AutocaptureDisabled());
+        final forward = forwarder(channel);
+        await t.pumpWidget(button());
+        await tap(t);
+        verifyNever(channel.invokeMethod('track', any));
+
+        await forward(fetched);
+        await tap(t);
+        expect(trackCount(channel), 1);
+      });
+
+      testWidgets('a block for another instance name changes nothing',
+          (t) async {
+        final channel = await built();
+        final forward = forwarder(channel);
+        await t.pumpWidget(button());
+
+        await forward({...fetched, 'elementInteractions': false},
+            name: 'other');
+        await tap(t);
+        expect(trackCount(channel), 1);
+      });
+
+      testWidgets('only the instance that replaced a name follows it',
+          (t) async {
+        final first = await built();
+        final second = await built();
+        final forward = forwarder(second);
+        await t.pumpWidget(button());
+
+        await forward({...fetched, 'elementInteractions': false});
+        await tap(t);
+        verifyNever(second.invokeMethod('track', any));
+
+        await forward(fetched);
+        await tap(t);
+        verifyNever(first.invokeMethod('track', any));
+        expect(trackCount(second), 1);
       });
 
       test('an unknown method is reported as not implemented', () async {
@@ -506,9 +590,9 @@ void main() {
         expect(observedRoutes[amplitude], isNull);
       });
 
-      // Remote config can turn taps on later, and they need the Screen Name.
-      testWidgets(
-          'a tap after remote config turns capture on has a Screen Name',
+      // Capture can be turned on later, by remote config, and those taps
+      // need the Screen Name.
+      testWidgets('a tap after capture is turned on has a Screen Name',
           (t) async {
         final channel = channelReplyingTo(Completer<void>()..complete());
         final amplitude = Amplitude(
@@ -520,8 +604,7 @@ void main() {
         await t.pump();
         verifyNever(channel.invokeMethod('track', any));
 
-        FlutterElementInteractions.applyRemoteConfig(
-            instanceName, {'elementInteractions': true});
+        FlutterElementInteractions.registered(instanceName)!.setEnabled(true);
         await t.tap(find.byKey(const Key('home')));
         await t.pump();
         expect(screens(channel), ['/']);
