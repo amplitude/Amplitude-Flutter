@@ -35,6 +35,7 @@ void main() {
       expect(config.trackingOptions, isA<TrackingOptions>());
       expect(config.defaultTracking, isA<DefaultTrackingOptions>());
       expect(config.enableCoppaControl, false);
+      expect(config.enableAutocaptureRemoteConfig, true);
       expect(config.flushEventsOnClose, true);
       expect(config.identifyBatchIntervalMillis,
           Constants.identifyBatchIntervalMillis);
@@ -71,6 +72,7 @@ void main() {
       expect(map.containsKey('trackingOptions'), true);
       expect(map.containsKey('defaultTracking'), true);
       expect(map['enableCoppaControl'], false);
+      expect(map['enableAutocaptureRemoteConfig'], true);
       expect(map['flushEventsOnClose'], true);
       expect(map['identifyBatchIntervalMillis'],
           Constants.identifyBatchIntervalMillis);
@@ -244,6 +246,7 @@ void main() {
         trackingOptions: TrackingOptions(language: false),
         defaultTracking: DefaultTrackingOptions(sessions: false),
         enableCoppaControl: true,
+        enableAutocaptureRemoteConfig: false,
         flushEventsOnClose: true,
         identifyBatchIntervalMillis: 2000,
         migrateLegacyData: true,
@@ -274,6 +277,8 @@ void main() {
       expect(customConfig.trackingOptions.language, false);
       expect(customConfig.defaultTracking.sessions, false);
       expect(customConfig.enableCoppaControl, true);
+      expect(customConfig.enableAutocaptureRemoteConfig, false);
+      expect(customConfig.toMap()['enableAutocaptureRemoteConfig'], false);
       expect(customConfig.flushEventsOnClose, true);
       expect(customConfig.identifyBatchIntervalMillis, 2000);
       expect(customConfig.migrateLegacyData, true);

@@ -79,6 +79,7 @@ void main() {
       'idfv': true,
     },
     'enableCoppaControl': false,
+    'enableAutocaptureRemoteConfig': true,
     'flushEventsOnClose': true,
     'identifyBatchIntervalMillis': 30 * 1000,
     'migrateLegacyData': true,

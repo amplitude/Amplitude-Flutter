@@ -100,6 +100,7 @@ class AmplitudeFlutterPluginTest {
                 "idfv" to true
             ),
             "enableCoppaControl" to false,
+            "enableAutocaptureRemoteConfig" to true,
             "flushEventsOnClose" to true,
             "identifyBatchIntervalMillis" to 30 * 1000,
             "migrateLegacyData" to true,
@@ -216,6 +217,36 @@ class AmplitudeFlutterPluginTest {
         plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
 
         assertEquals(emptySet<AutocaptureOption>(), autocaptureOf())
+    }
+
+    @Test
+    fun initPassesEnableAutocaptureRemoteConfig() {
+        testConfigurationMap["enableAutocaptureRemoteConfig"] = false
+        plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
+
+        assertEquals(false, enableAutocaptureRemoteConfigOf())
+    }
+
+    @Test
+    fun initPassesEnableAutocaptureRemoteConfigTrue() {
+        testConfigurationMap["enableAutocaptureRemoteConfig"] = true
+        plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
+
+        assertEquals(true, enableAutocaptureRemoteConfigOf())
+    }
+
+    /** Without the key, the SDK's own default applies, which is on. */
+    @Test
+    fun initWithoutEnableAutocaptureRemoteConfigKeepsItOn() {
+        testConfigurationMap.remove("enableAutocaptureRemoteConfig")
+        plugin.onMethodCall(MethodCall("init", testConfigurationMap), result)
+
+        assertEquals(true, enableAutocaptureRemoteConfigOf())
+    }
+
+    private fun enableAutocaptureRemoteConfigOf(): Boolean {
+        val amp = AmplitudeFlutterPlugin.getAmplitudeInstanceById("\$default_instance")!!
+        return (amp.configuration as com.amplitude.android.Configuration).enableAutocaptureRemoteConfig
     }
 
     @Test
