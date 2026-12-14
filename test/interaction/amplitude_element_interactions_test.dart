@@ -232,10 +232,11 @@ void main() {
       expect(trackCount(second), 1);
     });
 
-    // Only the iOS plugin forwards remote config.
-    group('remote config from the iOS plugin', () {
+    // Only the iOS and Android plugins forward remote config.
+    group('remote config from the iOS and Android plugins', () {
       const autocaptureKey = 'autocapture';
-      final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
+      final mobile =
+          TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android});
 
       /// The `autocapture` block of a real `config_group=ios` response.
       const fetched = {
@@ -251,7 +252,7 @@ void main() {
               as Future<dynamic> Function(MethodCall);
 
       /// Calls the handler on [channel] with the config the plugin forwards
-      /// under [key], `autocapture` unless given, as the iOS plugin does.
+      /// under [key], `autocapture` unless given, as the plugins do.
       Future<void> Function(Object?, {String key, String name}) forwarder(
           MockMethodChannel channel) {
         final handler = handlerOf(channel);
@@ -276,7 +277,7 @@ void main() {
         await t.pump();
       }
 
-      testWidgets('turns capture off and back on', variant: ios, (t) async {
+      testWidgets('turns capture off and back on', variant: mobile, (t) async {
         final ready = Completer<void>()..complete();
         final channel = channelReplyingTo(ready);
         await Amplitude(config(), channel).isBuilt;
@@ -295,7 +296,7 @@ void main() {
       });
 
       // Sent when the key is missing, or a fetch failed with nothing cached.
-      testWidgets('a null config changes nothing', variant: ios, (t) async {
+      testWidgets('a null config changes nothing', variant: mobile, (t) async {
         final ready = Completer<void>()..complete();
         final channel = channelReplyingTo(ready);
         await Amplitude(config(), channel).isBuilt;
@@ -309,7 +310,7 @@ void main() {
         verifyNever(channel.invokeMethod('track', any));
       });
 
-      testWidgets('config for another key changes nothing', variant: ios,
+      testWidgets('config for another key changes nothing', variant: mobile,
           (t) async {
         final ready = Completer<void>()..complete();
         final channel = channelReplyingTo(ready);
@@ -327,7 +328,7 @@ void main() {
       testWidgets(
           'a block without a boolean elementInteractions changes '
           'nothing',
-          variant: ios, (t) async {
+          variant: mobile, (t) async {
         final channel = await built();
         final forward = forwarder(channel);
         await t.pumpWidget(button());
@@ -344,7 +345,7 @@ void main() {
       });
 
       testWidgets('the last value wins: cached false, then fetched true',
-          variant: ios, (t) async {
+          variant: mobile, (t) async {
         final channel = await built();
         final forward = forwarder(channel);
         await t.pumpWidget(button());
@@ -355,7 +356,7 @@ void main() {
         expect(trackCount(channel), 1);
       });
 
-      testWidgets('true turns on capture the app left off', variant: ios,
+      testWidgets('true turns on capture the app left off', variant: mobile,
           (t) async {
         final channel = await built(autocapture: const AutocaptureDisabled());
         final forward = forwarder(channel);
@@ -369,7 +370,7 @@ void main() {
       });
 
       testWidgets('a block for another instance name changes nothing',
-          variant: ios, (t) async {
+          variant: mobile, (t) async {
         final channel = await built();
         final forward = forwarder(channel);
         await t.pumpWidget(button());
@@ -381,7 +382,7 @@ void main() {
       });
 
       testWidgets('only the instance that replaced a name follows it',
-          variant: ios, (t) async {
+          variant: mobile, (t) async {
         final first = await built();
         final second = await built();
         final forward = forwarder(second);

@@ -494,9 +494,11 @@ void main() {
       expect(await Amplitude(testConfiguration, channel).isBuilt, isTrue,
           reason: '$platform');
       verify(channel.invokeMethod<void>('init', any)).called(1);
-      // Listens for the remote config the iOS plugin forwards. Other
-      // platforms forward none; on web, the Browser SDK applies its own.
-      if (!kIsWeb && platform == TargetPlatform.iOS) {
+      // Listens for the remote config the iOS and Android plugins forward.
+      // Other platforms forward none; on web, the Browser SDK applies its own.
+      if (!kIsWeb &&
+          (platform == TargetPlatform.iOS ||
+              platform == TargetPlatform.android)) {
         verify(channel.setMethodCallHandler(any)).called(1);
       } else {
         verifyNever(channel.setMethodCallHandler(any));

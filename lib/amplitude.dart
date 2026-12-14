@@ -79,10 +79,15 @@ class Amplitude {
   }
 
   /// Lets the native plugin forward the `autocapture` block of its remote
-  /// config, which only the native SDK fetches. Only the iOS plugin forwards
-  /// it; on web, the Browser SDK applies its own remote config.
+  /// config, which only the native SDK fetches. Only the iOS and Android
+  /// plugins forward it; on web, the Browser SDK applies its own remote
+  /// config.
   void _listenToPlatform() {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.iOS &&
+            defaultTargetPlatform != TargetPlatform.android)) {
+      return;
+    }
     try {
       _channel.setMethodCallHandler(_handlePlatformCall);
     } catch (_) {
