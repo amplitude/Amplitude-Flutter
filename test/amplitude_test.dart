@@ -8,7 +8,7 @@ import 'package:amplitude_flutter/events/event_options.dart';
 import 'package:amplitude_flutter/events/identify.dart';
 import 'package:amplitude_flutter/events/revenue.dart';
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, debugDefaultTargetPlatformOverride;
+    show TargetPlatform, debugDefaultTargetPlatformOverride, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mockito/annotations.dart';
@@ -494,8 +494,28 @@ void main() {
       expect(await Amplitude(testConfiguration, channel).isBuilt, isTrue,
           reason: '$platform');
       verify(channel.invokeMethod<void>('init', any)).called(1);
+      // Listens for the remote config the iOS plugin forwards. Other
+      // platforms forward none; on web, the Browser SDK applies its own.
+      if (!kIsWeb && platform == TargetPlatform.iOS) {
+        verify(channel.setMethodCallHandler(any)).called(1);
+      } else {
+        verifyNever(channel.setMethodCallHandler(any));
+      }
       verifyNoMoreInteractions(channel);
     }
+  });
+
+  // A background isolate can't receive platform calls; init must still go.
+  test('init is sent when the channel cannot install a handler', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final channel = MockMethodChannel();
+    when(channel.setMethodCallHandler(any)).thenThrow(UnsupportedError(
+        'Background isolates do not support setMessageHandler().'));
+    when(channel.invokeMethod<void>('init', any)).thenAnswer((_) async {});
+
+    expect(await Amplitude(testConfiguration, channel).isBuilt, isTrue);
+    verify(channel.invokeMethod<void>('init', any)).called(1);
   });
 
   // Reset the mock method call handler after each test
