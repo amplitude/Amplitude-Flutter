@@ -83,4 +83,19 @@ class RunnerTests: XCTestCase {
 
     XCTAssertEqual(amplitude?.configuration.enableAutoCaptureRemoteConfig, false)
   }
+
+  /// Without the key, the SDK's own default applies, which is on.
+  func testInitWithoutEnableAutocaptureRemoteConfigKeepsItOn() {
+    let instanceName = "test_remote_config_default_\(UUID().uuidString)"
+
+    let amplitude = initPlugin(
+      arguments: [
+        "apiKey": "test-api-key",
+        "instanceName": instanceName,
+      ],
+      instanceName: instanceName
+    )
+
+    XCTAssertEqual(amplitude?.configuration.enableAutoCaptureRemoteConfig, true)
+  }
 }
