@@ -1,7 +1,6 @@
 module.exports = {
   "branches": [
     "main",
-    { "name": "beta", "prerelease": true },
   ],
   "tagFormat": ["v${version}"],
   "plugins": [
