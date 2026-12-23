@@ -6,10 +6,41 @@ on:
       - 'v[0-9]+.[0-9]+.[0-9]+*'
 
 jobs:
+  check-release-branch:
+    name: Check the tag is on a release branch
+
+    permissions:
+      contents: read
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744 # v3
+        with:
+          fetch-depth: 0 # Full history of main, to compare the tagged commit against it
+          persist-credentials: false
+
+      # main is the only release branch in release.config.js.
+      - name: Check the tagged commit is on main
+        run: |
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "$GITHUB_REF_NAME ($GITHUB_SHA) is on main."
+          else
+            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main, so it is not published."
+            exit 1
+          fi
+
   publish:
     name: Publish
 
+    needs: check-release-branch
+
+    # Publishing waits for a reviewer's approval in this environment.
+    environment: pub.dev
+
     permissions:
+      contents: read
       id-token: write # Required for authentication using OIDC
 
     runs-on: ubuntu-latest
@@ -17,6 +48,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744 # v3
+        with:
+          persist-credentials: false
 
       # This step sets the GitHub-signed OIDC token for pub.dev
       # Workaround for https://github.com/dart-lang/setup-dart/issues/68
