@@ -86,12 +86,23 @@ void main() {
     };
     for (final MapEntry(key: name, value: (autocapture, mobile))
         in cases.entries) {
-      test('$name ${mobile ? 'captures' : "doesn't capture"} taps on mobile',
-          () {
-        final registered =
-            capture([], configuration: config(autocapture: autocapture));
-        // Web keeps the Browser SDK's DOM capture.
-        expect(registered, mobile && !kIsWeb ? isNotNull : isNull);
+      // Set up either way on mobile, so setEnabled can turn taps on; web
+      // keeps the Browser SDK's DOM capture.
+      test('$name sets up capture on mobile only', () {
+        expect(capture([], configuration: config(autocapture: autocapture)),
+            kIsWeb ? isNull : isNotNull);
+      });
+      testWidgets(
+          '$name ${mobile ? 'captures' : "doesn't capture"} taps until '
+          'setEnabled',
+          skip: kIsWeb, (t) async {
+        final sent = <BaseEvent>[];
+        capture(sent, configuration: config(autocapture: autocapture));
+        await t.pumpWidget(buttons());
+
+        await t.tap(find.byKey(const Key('on')));
+        await t.pump();
+        expect(sent, hasLength(mobile ? 1 : 0));
       });
       test("$name doesn't capture taps without the opt-in", () {
         AmplitudeExperimental.mobileElementInteractions = false;
@@ -241,6 +252,101 @@ void main() {
       expect(first, isEmpty);
       expect(second, isEmpty);
       expect(third, hasLength(1));
+    });
+
+    group('setEnabled', () {
+      Future<void> tapOn(WidgetTester t) async {
+        await t.tap(find.byKey(const Key('on')));
+        await t.pump();
+      }
+
+      testWidgets('false stops capture; true resumes it', (t) async {
+        final sent = <BaseEvent>[];
+        final capture0 = capture(sent)!;
+        await t.pumpWidget(buttons());
+
+        capture0.setEnabled(false);
+        await tapOn(t);
+        expect(sent, isEmpty);
+
+        capture0.setEnabled(true);
+        await tapOn(t);
+        expect(sent, hasLength(1));
+      });
+
+      testWidgets('true turns on capture the app left off; false stops it',
+          (t) async {
+        final sent = <BaseEvent>[];
+        final capture0 = capture(sent,
+            configuration: config(autocapture: const AutocaptureDisabled()))!;
+        await t.pumpWidget(buttons());
+        await tapOn(t);
+        expect(sent, isEmpty);
+
+        capture0.setEnabled(true);
+        await tapOn(t);
+        expect(sent, hasLength(1));
+
+        capture0.setEnabled(false);
+        await tapOn(t);
+        expect(sent, hasLength(1));
+      });
+
+      for (final local in [
+        const AutocaptureEnabled(),
+        const AutocaptureDisabled()
+      ]) {
+        testWidgets('opting out wins over true, locally $local', (t) async {
+          final sent = <BaseEvent>[];
+          capture(sent,
+                  configuration: config(optOut: true, autocapture: local))!
+              .setEnabled(true);
+          await t.pumpWidget(buttons());
+
+          await tapOn(t);
+          expect(sent, isEmpty);
+        });
+      }
+
+      testWidgets("true during init doesn't start capture before init",
+          (t) async {
+        final sent = <BaseEvent>[];
+        capture(sent, isBuilt: Completer<bool>().future)!.setEnabled(true);
+        await t.pumpWidget(buttons());
+
+        await tapOn(t);
+        expect(sent, isEmpty);
+      });
+
+      testWidgets("true doesn't restart a capture that was replaced",
+          (t) async {
+        final first = <BaseEvent>[];
+        final second = <BaseEvent>[];
+        final replaced = capture(first)!;
+        capture(second);
+        await t.pumpWidget(buttons());
+
+        replaced.setEnabled(true);
+        await tapOn(t);
+        expect(first, isEmpty);
+        expect(second, hasLength(1));
+      });
+    });
+
+    group('registered', () {
+      test('is the capture that last registered the name', () {
+        capture([]);
+        final second = capture([]);
+        expect(FlutterElementInteractions.registered('test'), same(second));
+        expect(
+            FlutterElementInteractions.registered('never-registered'), isNull);
+      });
+
+      test('is null without the opt-in', () {
+        AmplitudeExperimental.mobileElementInteractions = false;
+        capture([]);
+        expect(FlutterElementInteractions.registered('test'), isNull);
+      });
     });
 
     testWidgets("doesn't make the tapped widget rebuild on navigation",

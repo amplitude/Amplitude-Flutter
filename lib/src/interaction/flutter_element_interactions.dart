@@ -20,8 +20,9 @@ import 'observed_routes.dart';
 /// tap listener at release, and the event is sent from there.
 class FlutterElementInteractions {
   FlutterElementInteractions._(Future<bool> isBuilt, this._track, this._routes,
-      {required bool optOut})
-      : _optOut = optOut {
+      {required bool optOut, required bool enabled})
+      : _optOut = optOut,
+        _enabled = enabled {
     isBuilt.then((built) {
       _ready = built;
       _update();
@@ -33,10 +34,13 @@ class FlutterElementInteractions {
   /// replaces the old one's capture instead of counting every tap twice.
   static final _registered = <String, FlutterElementInteractions>{};
 
-  /// Starts capturing taps for an instance with [configuration], replacing
-  /// any capture for its name. Returns null unless the app opted in with
-  /// [AmplitudeExperimental.mobileElementInteractions] and its
-  /// configuration captures element interactions on this platform.
+  /// Sets up tap capture for an instance with [configuration], replacing any
+  /// capture for its name. Returns null on web, and unless the app opted in
+  /// with [AmplitudeExperimental.mobileElementInteractions].
+  ///
+  /// The capture is set up even when [configuration] leaves element
+  /// interactions off, so [setEnabled] can turn it on later. It listens for
+  /// taps only while enabled, which starts as [configuration] says.
   static FlutterElementInteractions? register(
     Configuration configuration, {
     required Future<bool> isBuilt,
@@ -45,23 +49,27 @@ class FlutterElementInteractions {
   }) {
     final name = configuration.instanceName;
     _registered.remove(name)?.unregister();
-    if (!_capturesTaps(configuration.autocapture)) return null;
+    if (kIsWeb || !AmplitudeExperimental.mobileElementInteractions) {
+      return null;
+    }
     return _registered[name] = FlutterElementInteractions._(
       isBuilt,
       track,
       routes,
       optOut: configuration.optOut,
+      enabled: _capturesTaps(configuration.autocapture),
     );
   }
 
-  /// Web keeps the Browser SDK's DOM capture. On iOS and Android, once the
-  /// app opted in, any element interaction setting but disabled captures
-  /// taps: CSS fields only apply to web, and an app tuning them shouldn't
-  /// silently lose mobile capture.
-  static bool _capturesTaps(Autocapture autocapture) =>
-      !kIsWeb &&
-      AmplitudeExperimental.mobileElementInteractions &&
-      switch (autocapture) {
+  /// The capture for [instanceName], if one is registered: the latest one
+  /// for that name.
+  static FlutterElementInteractions? registered(String instanceName) =>
+      _registered[instanceName];
+
+  /// Whether the local configuration captures taps. Any element interaction
+  /// setting but disabled does: CSS fields only apply to web, and an app
+  /// tuning them shouldn't silently lose mobile capture.
+  static bool _capturesTaps(Autocapture autocapture) => switch (autocapture) {
         AutocaptureEnabled() => true,
         AutocaptureDisabled() => false,
         AutocaptureOptions(:final elementInteractions) =>
@@ -86,12 +94,16 @@ class FlutterElementInteractions {
 
   bool _optOut;
 
+  /// Whether taps are captured. Starts as the configuration says; opting
+  /// out still wins.
+  bool _enabled;
+
   /// Set once replaced or stopped for good; opting back in must not restart
   /// it, or a tap would count once for each capture with this name.
   bool _unregistered = false;
 
   void _update() {
-    if (_ready && !_optOut && !_unregistered) {
+    if (_ready && !_optOut && !_unregistered && _enabled) {
       _unsubscribe ??= PointerObserver.instance.subscribe(_onTap);
     } else {
       _unsubscribe?.call();
@@ -107,6 +119,12 @@ class FlutterElementInteractions {
 
   void setOptOut(bool optOut) {
     _optOut = optOut;
+    _update();
+  }
+
+  /// Turns tap capture on or off, whatever the configuration said.
+  void setEnabled(bool enabled) {
+    _enabled = enabled;
     _update();
   }
 

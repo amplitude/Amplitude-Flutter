@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'events/event_options.dart';
 import 'events/identify_event.dart';
@@ -14,6 +16,11 @@ import 'src/interaction/observed_routes.dart';
 class Amplitude {
   Configuration configuration;
   MethodChannel _channel = const MethodChannel('amplitude_flutter');
+
+  /// The `key` the plugin sends with the `autocapture` block. The plugin maps
+  /// it to its platform's remote config path, so Dart never sees the path.
+  static const _autocaptureKey = 'autocapture';
+
   FlutterElementInteractions? _elementInteractions;
 
   /// Whether the platform SDK has completed initialization successfully.
@@ -51,13 +58,15 @@ class Amplitude {
       track: track,
       routes: () => observedRoutes[this],
     );
-    // AmplitudeNavigatorObserver keeps routes only for an instance that
-    // captures taps.
+    // AmplitudeNavigatorObserver keeps routes only for an instance that can
+    // capture taps.
     if (_elementInteractions != null) observedRoutes[this] = ObservedRoutes();
   }
 
   /// Private method to initialize and return a `Future<bool>`
   Future<bool> _init() async {
+    // Before init is sent, so the first config the platform forwards finds it.
+    _listenToPlatform();
     try {
       // Each platform replies to init once its SDK is ready; analytics calls
       // made meanwhile are not delayed.
@@ -66,6 +75,51 @@ class Amplitude {
     } catch (e) {
       print('Error initializing Amplitude: $e');
       return false; // Initialization failed
+    }
+  }
+
+  /// Lets the native plugin forward the `autocapture` block of its remote
+  /// config, which only the native SDK fetches. Only the iOS plugin forwards
+  /// it; on web, the Browser SDK applies its own remote config.
+  void _listenToPlatform() {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+    try {
+      _channel.setMethodCallHandler(_handlePlatformCall);
+    } catch (_) {
+      // A background isolate can't receive platform calls. Init goes ahead;
+      // remote config just doesn't reach this isolate.
+    }
+  }
+
+  /// Handles calls from the native plugin. Static, because every instance
+  /// shares the channel: the last one to install the handler handles calls
+  /// for all of them.
+  static Future<void> _handlePlatformCall(MethodCall call) async {
+    switch (call.method) {
+      case 'remoteConfig':
+        _onRemoteConfig(call.arguments);
+      default:
+        throw MissingPluginException();
+    }
+  }
+
+  /// Applies `{"instanceName": String, "key": String, "config": Map or
+  /// null}`: the remote config the plugin forwards under one key. Other keys
+  /// are ignored.
+  ///
+  /// A boolean `elementInteractions` in the `autocapture` block turns that
+  /// instance's tap capture on or off, overriding its configuration either
+  /// way. Anything else keeps the current state, including a null config
+  /// (nothing at the path, or a failed fetch with nothing cached).
+  static void _onRemoteConfig(Object? arguments) {
+    if (arguments is! Map || arguments['key'] != _autocaptureKey) return;
+    final instanceName = arguments['instanceName'];
+    final config = arguments['config'];
+    if (instanceName is! String || config is! Map) return;
+    final elementInteractions = config['elementInteractions'];
+    if (elementInteractions is bool) {
+      FlutterElementInteractions.registered(instanceName)
+          ?.setEnabled(elementInteractions);
     }
   }
 
