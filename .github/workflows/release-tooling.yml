@@ -1,0 +1,42 @@
+name: Release tooling
+
+on:
+  pull_request:
+    paths:
+      - scripts/release/**
+      - .github/workflows/publisher-release.yml
+      - .github/workflows/publisher-checks.yml
+      - .github/workflows/release-tooling.yml
+      - release.config.js
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test release scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+
+      - name: Install release dependencies
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.34.8 --activate
+          pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Test release scripts
+        run: node --test 'scripts/release/*.test.mjs'

@@ -1,0 +1,206 @@
+name: Publisher release
+
+# Universal Publisher v1 entry point. Called only by amplitude/sdk-publisher/.github/workflows/amplitude-flutter.yml,
+# pinned by full SHA, after its gate authorized the operation and the revision.
+# - dry-run: plan the next version and check the package. No credentials.
+# - prepare, publish, recover: the request is checked. The jobs that act on it are not here yet.
+# In a called workflow the github context is the caller's, so every checkout names its repository and ref.
+
+on:
+  workflow_call:
+    inputs:
+      mode: { required: true, type: string }
+      revision: { required: true, type: string }
+      release_pr: { type: string }
+      prepare_run_id: { type: string }
+      receipt_run_id: { type: string }
+    outputs:
+      release_id:
+        value: 259443397/${{ inputs.prepare_run_id || github.run_id }}
+      outcome:
+        value: >-
+          ${{ jobs.package.outputs.candidate && 'preview' ||
+              jobs.plan.outputs.release == 'false' && 'no-release' || '' }}
+      evidence:
+        value: ${{ jobs.package.outputs.candidate || '' }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  SDK_ID: '259443397'
+  MODE: ${{ inputs.mode }}
+  REVISION: ${{ inputs.revision }}
+  RELEASE_PR: ${{ inputs.release_pr }}
+  PREPARE_RUN_ID: ${{ inputs.prepare_run_id }}
+  RECEIPT_RUN_ID: ${{ inputs.receipt_run_id }}
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      receipt: ${{ steps.receipt.outputs.artifact-id }}
+    steps:
+      - name: Checkout release tooling
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: amplitude/Amplitude-Flutter
+          ref: ${{ job.workflow_sha }}
+          path: tooling
+          persist-credentials: false
+
+      - name: Checkout the publisher API
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          path: publisher
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+
+      # For publish, this verifies the approved merge and writes the receipt that the tag will be bound to.
+      - name: Check the release request
+        env:
+          SDK_PUBLISHER_API: ${{ github.workspace }}/publisher/api/v1.mjs
+          GH_TOKEN: ${{ github.token }}
+          # Read-only here: it only lifts the anonymous rate limit on reads of this public repository.
+          SDK_TOKEN: ${{ github.token }}
+          PIN: ${{ job.workflow_sha }}
+          CALLEE: ${{ job.workflow_ref }}
+          PROTECTED: ${{ github.ref_protected }}
+        run: node tooling/scripts/release/release.mjs request
+
+      - name: Save the release receipt
+        id: receipt
+        if: inputs.mode == 'publish'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-receipt-259443397
+          path: release-receipt.json
+          if-no-files-found: error
+          retention-days: 30
+
+  # Only this job installs and runs semantic-release and its dependencies. It has no credentials.
+  plan:
+    needs: resolve
+    if: inputs.mode == 'dry-run' || inputs.mode == 'prepare'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      candidate: ${{ steps.candidate.outputs.artifact-id }}
+    steps:
+      - name: Checkout release tooling
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: amplitude/Amplitude-Flutter
+          ref: ${{ job.workflow_sha }}
+          path: tooling
+          persist-credentials: false
+
+      # Source is only data here: the plan script, its dependencies and release.config.js come from the pinned revision.
+      - name: Checkout source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: amplitude/Amplitude-Flutter
+          ref: ${{ inputs.revision }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+
+      - name: Install release dependencies
+        working-directory: tooling
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.34.8 --activate
+          pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Plan the release
+        id: plan
+        working-directory: source
+        run: node ../tooling/scripts/release/plan.mjs --source-sha "$REVISION" --out "$RUNNER_TEMP/candidate"
+
+      - name: Upload the release candidate
+        id: candidate
+        if: steps.plan.outputs.release == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: flutter-candidate
+          path: ${{ runner.temp }}/candidate/candidate.json
+          if-no-files-found: error
+          retention-days: 30
+
+  # publish.yml uploads only after the tag exists, and a tag can't be moved. Check the package before opening the PR.
+  package:
+    needs: plan
+    if: needs.plan.outputs.candidate != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    outputs:
+      candidate: ${{ steps.checked.outputs.candidate }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: amplitude/Amplitude-Flutter
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+
+      - name: Download the release candidate
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          artifact-ids: ${{ needs.plan.outputs.candidate }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+
+      - name: Apply the release edits
+        run: |
+          candidate="$RUNNER_TEMP/candidate/candidate.json"
+          [[ "$(git rev-parse HEAD)" == "$REVISION" && "$(jq -r .sourceSha "$candidate")" == "$REVISION" ]]
+          jq -r '.files | keys[]' "$candidate" | while read -r file; do
+            git ls-files --error-unmatch -- "$file" > /dev/null
+            jq -r --arg file "$file" '.files[$file]' "$candidate" | base64 --decode > "$file"
+          done
+          git add --update
+          tree="$(git write-tree)"
+          expected="$(jq -r .treeSha "$candidate")"
+          if [[ "$tree" != "$expected" ]]; then
+            echo "::error::Edited tree $tree differs from the planned tree $expected."
+            exit 1
+          fi
+
+      # Same Flutter setup as publish.yml, without its cache.
+      - name: Setup Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: 'stable'
+
+      # Warnings don't stop publish.yml, which uses --force, so they don't stop this either.
+      - name: Check the package
+        run: flutter pub publish --dry-run --ignore-warnings
+
+      # Set last, so only a checked candidate becomes a preview or a release PR.
+      - name: Pass the checked candidate on
+        id: checked
+        env:
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+        run: echo "candidate=$CANDIDATE" >> "$GITHUB_OUTPUT"
