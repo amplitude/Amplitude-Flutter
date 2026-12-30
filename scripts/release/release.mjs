@@ -4,7 +4,7 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { publishRelease, pubDevVersion } from "./github-release.mjs";
+import { publishRelease, pubDevVersion, startUpload } from "./github-release.mjs";
 
 // The trusted steps of publisher-release.yml. `release` is the Universal Publisher v1 helper from the private
 // sdk-publisher checkout (api/v1.mjs, bindRelease), which opens the release PR and verifies the approved merge.
@@ -65,7 +65,8 @@ export async function prepare({ release, requireArtifact, env, candidate }) {
   return plan;
 }
 
-// Tags the verified merge and publishes the GitHub Release, or checks and completes an interrupted publish.
+// Tags the verified merge, publishes the GitHub Release and starts the pub.dev upload, or checks an interrupted
+// publish and completes its GitHub Release. Recovery never starts an upload: that is done by hand, on the tag.
 export async function publish({ release, requireArtifact, env, fetch }) {
   const { MODE, PREPARE_RUN_ID, RECEIPT_RUN_ID, GITHUB_RUN_ID } = env;
   const recovery = MODE === "recover";
@@ -78,6 +79,7 @@ export async function publish({ release, requireArtifact, env, fetch }) {
   const record = { run, prepare: PREPARE_RUN_ID, receiptHash: hash("sha256", JSON.stringify(saved)) };
   const tag = `v${plan.version}`;
   const result = await publishRelease(release.api, { tag, merge, record, notes: plan.notes, recovery });
+  if (!recovery) await startUpload({ repository: target.repository, tag, token: env.SDK_TOKEN, fetch });
   // pub.dev gets the package from publish.yml after an approval, so a first publish is staged, not published.
   const pubDev = await pubDevVersion(plan.version, fetch);
   return { outcome: pubDev ? "published" : "staged", verified: { tag, merge, ...record, ...result, pubDev } };
@@ -112,7 +114,8 @@ async function main() {
       const { outcome, verified } = await publish({ release, requireArtifact, env });
       save("verified.json", verified);
       output("outcome", outcome);
-      const next = outcome === "staged" ? `Approve the pub.dev upload at ${url}/actions/workflows/publish.yml.` : "";
+      const uploads = `${url}/actions/workflows/publish.yml`;
+      const next = outcome === "staged" ? `Approve the pub.dev upload at ${uploads}. If no run is waiting there, run that workflow on the tag.` : "";
       appendFileSync(env.GITHUB_STEP_SUMMARY, `${url}/releases/tag/${verified.tag} is ${outcome}. ${next}\n`);
       break;
     }

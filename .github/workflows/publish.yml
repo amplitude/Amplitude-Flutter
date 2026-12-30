@@ -1,9 +1,9 @@
 name: Publish to pub.dev
 
+# Started on the release tag by publisher-release.yml, right after it creates the tag and the GitHub Release.
+# Pushing a tag publishes nothing. To start an upload again by hand: Run workflow, and choose the tag.
 on:
-  push:
-    tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
 
 jobs:
   check-release-branch:
@@ -15,6 +15,14 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # pub.dev only accepts a run on the tag of the version being published.
+      - name: Check the run is on a version tag
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != tag || ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            echo "::error::Run this workflow on a version tag such as v1.2.3, not on $GITHUB_REF."
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744 # v3
         with:

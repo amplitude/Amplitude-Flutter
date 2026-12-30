@@ -32,8 +32,7 @@ export async function publishRelease(api, { tag, merge, record, notes, recovery 
   if (!recovery) {
     assert(!release, `A GitHub release or draft already uses ${tag}.`);
     const object = await api("/git/tags", { tag, message, object: merge, type: "commit" });
-    // Creating the ref reserves the version and starts publish.yml, which uploads to pub.dev once approved.
-    // Never move or recreate it: recovery only reads it.
+    // Creating the ref reserves the version. Never move or recreate it: recovery only reads it.
     await api("/git/refs", { ref: `refs/tags/${tag}`, sha: object.sha });
   }
   await checkTag();
@@ -49,6 +48,18 @@ export async function publishRelease(api, { tag, merge, record, notes, recovery 
   );
   await checkTag();
   return { releaseId: release.id };
+}
+
+// Starts publish.yml on the release tag. The tag itself publishes nothing: pub.dev takes the upload from this run.
+// GitHub can answer with an empty body, which the publisher's client cannot read, so this is a plain request.
+// A branch with the tag's name could take the run instead. publish.yml stops unless it runs on a tag.
+export async function startUpload({ repository, tag, token, fetch = globalThis.fetch }) {
+  const response = await fetch(`https://api.github.com/repos/${repository}/actions/workflows/publish.yml/dispatches`, {
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(30_000),
+    headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ ref: tag }),
+  });
+  assert(response.ok, `${tag} is released, but publish.yml did not start (HTTP ${response.status}). Run it on the tag by hand.`);
 }
 
 // publish.yml uploads after an approval this workflow cannot wait for, so the version is usually not there yet.

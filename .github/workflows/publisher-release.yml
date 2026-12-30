@@ -4,8 +4,8 @@ name: Publisher release
 # pinned by full SHA, after its gate authorized the operation and the revision.
 # - dry-run: plan the next version and check the package. No credentials.
 # - prepare: the same, then open the release PR for the four release files.
-# - publish: after that PR is squash-merged, tag the merge and publish the GitHub Release. The tag starts publish.yml
-#   in this repository, which uploads to pub.dev once approved.
+# - publish: after that PR is squash-merged, tag the merge, publish the GitHub Release and start publish.yml on the
+#   tag. publish.yml runs in this repository and uploads to pub.dev once approved.
 # - recover: check an interrupted or finished publish against its receipt, and complete it.
 # In a called workflow the github context is the caller's, so every checkout names its repository and ref.
 
@@ -153,7 +153,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # publish.yml uploads only after the tag exists, and a tag can't be moved. Check the package before opening the PR.
+  # publish.yml uploads from the tag, and a tag can't be moved. Check the package before opening the PR.
   package:
     needs: plan
     if: needs.plan.outputs.candidate != ''
@@ -333,7 +333,7 @@ jobs:
           scope: amplitude/Amplitude-Flutter
           identity: sdk-publisher-release
 
-      # The new tag starts publish.yml in Amplitude-Flutter, which waits for approval and uploads to pub.dev.
+      # A new release also starts publish.yml on the tag, which waits for approval and uploads to pub.dev.
       - name: Tag and publish the release, or recover it
         id: release
         env:
