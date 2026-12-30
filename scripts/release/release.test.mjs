@@ -129,20 +129,31 @@ function github() {
   };
   return { api, state };
 }
-const pubDev = (status) => async () => ({
-  ok: status === 200, status,
-  json: async () => ({ version: "1.1.0", pubspec: { name: "amplitude_flutter", version: "1.1.0" }, archive_sha256: "d".repeat(64), published: "p" }),
-});
+// pub.dev answering `status` for the version, and GitHub accepting dispatches of publish.yml, which it records.
+function network(status) {
+  const dispatches = [];
+  const fetch = async (url, options) => {
+    if (url === "https://api.github.com/repos/amplitude/Amplitude-Flutter/actions/workflows/publish.yml/dispatches") {
+      dispatches.push({ token: options.headers.Authorization, ...JSON.parse(options.body) });
+      return { ok: true, status: 204 };
+    }
+    assert.equal(url, "https://pub.dev/api/packages/amplitude_flutter/versions/1.1.0");
+    const listed = { version: "1.1.0", pubspec: { name: "amplitude_flutter", version: "1.1.0" }, archive_sha256: "d".repeat(64), published: "p" };
+    return { ok: status === 200, status, json: async () => listed };
+  };
+  return { fetch, dispatches };
+}
 const receipt = { plan: approved, merge };
 const receiptHash = hash("sha256", JSON.stringify(receipt));
 
-test("publish tags the merge from this run's receipt and reports staged until pub.dev has the version", async () => {
+test("publish tags the merge from this run's receipt, starts the upload and reports staged until pub.dev has the version", async () => {
   const { api, state } = github();
   const { release, calls } = helper({ receipt });
   release.api = api;
   const artifacts = [];
-  const env = { MODE: "publish", PREPARE_RUN_ID: "45", GITHUB_RUN_ID: "77", RECEIPT_ID: "901" };
-  const result = await publish({ release, requireArtifact: async (...args) => artifacts.push(args), env, fetch: pubDev(404) });
+  const { fetch, dispatches } = network(404);
+  const env = { MODE: "publish", PREPARE_RUN_ID: "45", GITHUB_RUN_ID: "77", RECEIPT_ID: "901", SDK_TOKEN: "sts" };
+  const result = await publish({ release, requireArtifact: async (...args) => artifacts.push(args), env, fetch });
   assert.deepEqual(artifacts, [["901", "release-receipt-259443397"]]);
   assert.deepEqual(calls, [["receipt", "77"]]);
   assert.deepEqual(result, {
@@ -151,25 +162,38 @@ test("publish tags the merge from this run's receipt and reports staged until pu
   });
   assert.deepEqual(JSON.parse(state.annotation.message), { run: "77", prepare: "45", receiptHash });
   assert.deepEqual(state.writes, ["/git/tags", "/git/refs", "/releases"]);
+  assert.deepEqual(dispatches, [{ token: "Bearer sts", ref: "v1.1.0" }]);
 });
 
-test("recover checks the original run's release, writes nothing and reports published once pub.dev has the version", async () => {
+test("publish fails when the upload does not start, after the tag and the release exist", async () => {
+  const { api, state } = github();
+  const { release } = helper({ receipt });
+  release.api = api;
+  const env = { MODE: "publish", PREPARE_RUN_ID: "45", GITHUB_RUN_ID: "77", RECEIPT_ID: "901", SDK_TOKEN: "sts" };
+  const fetch = async () => ({ ok: false, status: 500 });
+  await assert.rejects(publish({ release, requireArtifact: async () => {}, env, fetch }), /publish\.yml did not start/);
+  assert.deepEqual(state.writes, ["/git/tags", "/git/refs", "/releases"]);
+});
+
+test("recover checks the original run's release, writes nothing, starts no upload and reports published once pub.dev has the version", async () => {
   const { api, state } = github();
   const { release, calls } = helper({ receipt });
   release.api = api;
-  const first = { MODE: "publish", PREPARE_RUN_ID: "45", GITHUB_RUN_ID: "77", RECEIPT_ID: "901" };
-  await publish({ release, requireArtifact: async () => {}, env: first, fetch: pubDev(404) });
+  const first = { MODE: "publish", PREPARE_RUN_ID: "45", GITHUB_RUN_ID: "77", RECEIPT_ID: "901", SDK_TOKEN: "sts" };
+  await publish({ release, requireArtifact: async () => {}, env: first, fetch: network(404).fetch });
   state.writes.length = 0;
   calls.length = 0;
 
-  const env = { MODE: "recover", PREPARE_RUN_ID: "45", GITHUB_RUN_ID: "88", RECEIPT_RUN_ID: "77" };
+  const env = { MODE: "recover", PREPARE_RUN_ID: "45", GITHUB_RUN_ID: "88", RECEIPT_RUN_ID: "77", SDK_TOKEN: "sts" };
   const requireArtifact = async () => assert.fail("recover has no receipt of its own");
-  const result = await publish({ release, requireArtifact, env, fetch: pubDev(200) });
+  const { fetch, dispatches } = network(200);
+  const result = await publish({ release, requireArtifact, env, fetch });
   assert.deepEqual(calls, [["receipt", "77"]]);
   assert.equal(result.outcome, "published");
   assert.deepEqual(result.verified.pubDev, { version: "1.1.0", archiveSha256: "d".repeat(64), published: "p" });
   assert.equal(result.verified.run, "77");
   assert.deepEqual(state.writes, []);
+  assert.deepEqual(dispatches, []);
 });
 
 test("publish refuses a request that mixes publish and recover", async () => {

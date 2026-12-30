@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { publishRelease, pubDevVersion } from "./github-release.mjs";
+import { publishRelease, pubDevVersion, startUpload } from "./github-release.mjs";
 
 const tag = "v1.1.0";
 const merge = "a".repeat(40);
@@ -106,6 +106,30 @@ test("recover without a tag fails instead of creating one", async () => {
   const { api, state } = github();
   await assert.rejects(publishRelease(api, { ...target, recovery: true }), /missing tag/);
   assert.deepEqual(state.writes, []);
+});
+
+// GitHub's answer to a dispatch has no body, so reading it as JSON fails.
+const accepted = { ok: true, status: 204, json: async () => JSON.parse("") };
+
+test("the upload starts as a dispatch of publish.yml on the tag, with the release token", async () => {
+  const requests = [];
+  const fetch = async (url, options) => {
+    requests.push({ url, method: options.method, token: options.headers.Authorization, body: JSON.parse(options.body) });
+    return accepted;
+  };
+  await startUpload({ repository: "amplitude/Amplitude-Flutter", tag, token: "sts", fetch });
+  assert.deepEqual(requests, [{
+    url: "https://api.github.com/repos/amplitude/Amplitude-Flutter/actions/workflows/publish.yml/dispatches",
+    method: "POST", token: "Bearer sts", body: { ref: tag },
+  }]);
+});
+
+test("a dispatch that GitHub refuses fails the run and says what to do", async () => {
+  const fetch = async () => ({ ok: false, status: 403 });
+  await assert.rejects(
+    startUpload({ repository: "amplitude/Amplitude-Flutter", tag, token: "sts", fetch }),
+    /v1\.1\.0 is released, but publish\.yml did not start \(HTTP 403\)\. Run it on the tag by hand/,
+  );
 });
 
 const listed = {

@@ -1,4 +1,5 @@
-# Lets the publish job of publisher-release.yml create the release tag and the GitHub Release.
+# Lets the publish job of publisher-release.yml create the release tag and the GitHub Release (contents),
+# and start publish.yml on that tag (actions).
 # The protected caller in sdk-publisher owns the exact SHA pin. Require a fully pinned workflow.
 issuer: https://token.actions.githubusercontent.com
 audience: octo-sts.ops.amplitude.com
@@ -12,4 +13,5 @@ claim_pattern:
   job_workflow_ref: '^amplitude/Amplitude-Flutter/\.github/workflows/publisher-release\.yml@[0-9a-f]{40}$'
   job_workflow_sha: '^[0-9a-f]{40}$'
 permissions:
+  actions: write
   contents: write
