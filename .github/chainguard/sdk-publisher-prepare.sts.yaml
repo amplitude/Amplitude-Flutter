@@ -1,0 +1,17 @@
+# Lets the prepare job of publisher-release.yml open the release PR and post its prepare status.
+# The protected caller in sdk-publisher owns the exact SHA pin. Require a fully pinned workflow.
+issuer: https://token.actions.githubusercontent.com
+audience: octo-sts.ops.amplitude.com
+subject: repo:amplitude@2291562/sdk-publisher@1463082312:environment:amplitude-flutter-prepare
+claim_pattern:
+  repository_visibility: '^private$'
+  event_name: '^workflow_dispatch$'
+  ref: '^refs/heads/main$'
+  run_attempt: '^1$'
+  workflow_ref: '^amplitude/sdk-publisher/\.github/workflows/amplitude-flutter\.yml@refs/heads/main$'
+  job_workflow_ref: '^amplitude/Amplitude-Flutter/\.github/workflows/publisher-release\.yml@[0-9a-f]{40}$'
+  job_workflow_sha: '^[0-9a-f]{40}$'
+permissions:
+  contents: write
+  pull_requests: write
+  statuses: write
