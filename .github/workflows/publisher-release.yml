@@ -3,7 +3,10 @@ name: Publisher release
 # Universal Publisher v1 entry point. Called only by amplitude/sdk-publisher/.github/workflows/amplitude-flutter.yml,
 # pinned by full SHA, after its gate authorized the operation and the revision.
 # - dry-run: plan the next version and check the package. No credentials.
-# - prepare, publish, recover: the request is checked. The jobs that act on it are not here yet.
+# - prepare: the same, then open the release PR for the four release files.
+# - publish: after that PR is squash-merged, tag the merge and publish the GitHub Release. The tag starts publish.yml
+#   in this repository, which uploads to pub.dev once approved.
+# - recover: check an interrupted or finished publish against its receipt, and complete it.
 # In a called workflow the github context is the caller's, so every checkout names its repository and ref.
 
 on:
@@ -19,10 +22,12 @@ on:
         value: 259443397/${{ inputs.prepare_run_id || github.run_id }}
       outcome:
         value: >-
-          ${{ jobs.package.outputs.candidate && 'preview' ||
+          ${{ jobs.publish.outputs.proof && jobs.publish.outputs.outcome ||
+              jobs.prepare.outputs.plan && 'prepared' ||
+              jobs.package.outputs.candidate && 'preview' ||
               jobs.plan.outputs.release == 'false' && 'no-release' || '' }}
       evidence:
-        value: ${{ jobs.package.outputs.candidate || '' }}
+        value: ${{ jobs.publish.outputs.proof || jobs.prepare.outputs.plan || jobs.package.outputs.candidate || '' }}
 
 permissions: {}
 
@@ -204,3 +209,145 @@ jobs:
         env:
           CANDIDATE: ${{ needs.plan.outputs.candidate }}
         run: echo "candidate=$CANDIDATE" >> "$GITHUB_OUTPUT"
+
+  prepare:
+    needs: package
+    if: github.run_attempt == '1' && inputs.mode == 'prepare' && needs.package.outputs.candidate != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: amplitude-flutter-prepare
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    outputs:
+      plan: ${{ steps.save.outputs.artifact-id }}
+    steps:
+      - name: Checkout release tooling
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: amplitude/Amplitude-Flutter
+          ref: ${{ job.workflow_sha }}
+          path: tooling
+          persist-credentials: false
+
+      - name: Checkout the publisher API
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          path: publisher
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+
+      - name: Download the checked candidate
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          artifact-ids: ${{ needs.package.outputs.candidate }}
+          merge-multiple: true
+          path: candidate
+
+      - name: Get a release PR token
+        id: token
+        uses: amplitude/actions/octo-sts@a225e85fb977d92a74516d364726e42be4408907 # v0
+        with:
+          domain: octo-sts.ops.amplitude.com
+          scope: amplitude/Amplitude-Flutter
+          identity: sdk-publisher-prepare
+
+      - name: Open the release PR as a draft
+        id: open
+        env:
+          SDK_PUBLISHER_API: ${{ github.workspace }}/publisher/api/v1.mjs
+          CANDIDATE_ID: ${{ needs.package.outputs.candidate }}
+          GH_TOKEN: ${{ github.token }}
+          SDK_TOKEN: ${{ steps.token.outputs.token }}
+          PIN: ${{ job.workflow_sha }}
+          CALLEE: ${{ job.workflow_ref }}
+        run: node tooling/scripts/release/release.mjs prepare
+
+      - name: Save the release plan
+        id: save
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-plan-259443397-${{ steps.open.outputs.pr }}
+          path: release-plan.json
+          if-no-files-found: error
+          retention-days: 30
+
+      # Last step: until it runs, the release PR stays a draft, which cannot be merged.
+      - name: Mark the recorded PR ready
+        env:
+          SDK_PUBLISHER_API: ${{ github.workspace }}/publisher/api/v1.mjs
+          PLAN_ID: ${{ steps.save.outputs.artifact-id }}
+          GH_TOKEN: ${{ github.token }}
+          SDK_TOKEN: ${{ steps.token.outputs.token }}
+          PIN: ${{ job.workflow_sha }}
+          CALLEE: ${{ job.workflow_ref }}
+        run: node tooling/scripts/release/release.mjs ready
+
+  publish:
+    needs: resolve
+    if: github.run_attempt == '1' && (inputs.mode == 'publish' || inputs.mode == 'recover')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: amplitude-flutter-github
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    outputs:
+      proof: ${{ steps.proof.outputs.artifact-id }}
+      outcome: ${{ steps.release.outputs.outcome }}
+    steps:
+      - name: Checkout release tooling
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: amplitude/Amplitude-Flutter
+          ref: ${{ job.workflow_sha }}
+          path: tooling
+          persist-credentials: false
+
+      - name: Checkout the publisher API
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          path: publisher
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+
+      - name: Get a release token
+        id: token
+        uses: amplitude/actions/octo-sts@a225e85fb977d92a74516d364726e42be4408907 # v0
+        with:
+          domain: octo-sts.ops.amplitude.com
+          scope: amplitude/Amplitude-Flutter
+          identity: sdk-publisher-release
+
+      # The new tag starts publish.yml in Amplitude-Flutter, which waits for approval and uploads to pub.dev.
+      - name: Tag and publish the release, or recover it
+        id: release
+        env:
+          SDK_PUBLISHER_API: ${{ github.workspace }}/publisher/api/v1.mjs
+          GH_TOKEN: ${{ github.token }}
+          SDK_TOKEN: ${{ steps.token.outputs.token }}
+          RECEIPT_ID: ${{ needs.resolve.outputs.receipt }}
+        run: node tooling/scripts/release/release.mjs publish
+
+      - name: Save the release evidence
+        id: proof
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: verified-flutter
+          path: verified.json
+          if-no-files-found: error
+          retention-days: 30

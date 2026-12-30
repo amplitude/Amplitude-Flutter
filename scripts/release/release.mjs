@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { hash } from "node:crypto";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { publishRelease, pubDevVersion } from "./github-release.mjs";
 
 // The trusted steps of publisher-release.yml. `release` is the Universal Publisher v1 helper from the private
 // sdk-publisher checkout (api/v1.mjs, bindRelease), which opens the release PR and verifies the approved merge.
 export const target = { repository: "amplitude/Amplitude-Flutter", repositoryId: 259443397, branch: "main" };
+export const paths = ["CHANGELOG.md", "example/pubspec.lock", "lib/constants.dart", "pubspec.yaml"];
 const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const id = /^[1-9]\d{0,14}$/;
+const sha = /^[a-f0-9]{40}$/;
 
 function checkPlan(plan) {
   assert(
@@ -37,11 +42,55 @@ export async function request({ release, env }) {
   return { plan, merge: REVISION };
 }
 
+// Opens the draft release PR from the candidate that the unprivileged jobs planned and checked.
+export async function prepare({ release, requireArtifact, env, candidate }) {
+  assert.equal(env.MODE, "prepare");
+  await requireArtifact(env.CANDIDATE_ID, "flutter-candidate");
+  const { sourceSha, previousVersion, version, notes, treeSha, files } = candidate;
+  assert(sourceSha === env.REVISION && stable.test(previousVersion) && sha.test(treeSha), "Unexpected release candidate.");
+  checkPlan({ version, notes });
+  assert.deepEqual(Object.keys(files).sort(), paths, "The candidate must carry exactly the four release files.");
+  const previous = await release.api(`/releases/tags/v${previousVersion}`);
+  assert(previous.published_at && !previous.draft && !previous.prerelease, `Finish the v${previousVersion} release first.`);
+  const plan = await release.openRelease({
+    sourceSha, version, notes, files, paths,
+    head: `sdk-publisher/stable/v${version}/${env.GITHUB_RUN_ID}/${sourceSha}`,
+    title: `chore(release): ${version}`,
+  });
+  // The package was checked on the planned tree. Without a saved plan the PR stays a draft and cannot be published.
+  assert.equal(
+    plan.preparedTreeSha, treeSha,
+    `GitHub built a different tree than the one planned. Close pull request #${plan.releasePr} and prepare again.`,
+  );
+  return plan;
+}
+
+// Tags the verified merge and publishes the GitHub Release, or checks and completes an interrupted publish.
+export async function publish({ release, requireArtifact, env, fetch }) {
+  const { MODE, PREPARE_RUN_ID, RECEIPT_RUN_ID, GITHUB_RUN_ID } = env;
+  const recovery = MODE === "recover";
+  assert(recovery ? id.test(RECEIPT_RUN_ID) : MODE === "publish" && !RECEIPT_RUN_ID, "Unexpected publish request.");
+  if (!recovery) await requireArtifact(env.RECEIPT_ID, `release-receipt-${target.repositoryId}`);
+  const run = RECEIPT_RUN_ID || GITHUB_RUN_ID;
+  const saved = await release.receipt(run);
+  const { plan, merge } = saved;
+  checkPlan(plan);
+  const record = { run, prepare: PREPARE_RUN_ID, receiptHash: hash("sha256", JSON.stringify(saved)) };
+  const tag = `v${plan.version}`;
+  const result = await publishRelease(release.api, { tag, merge, record, notes: plan.notes, recovery });
+  // pub.dev gets the package from publish.yml after an approval, so a first publish is staged, not published.
+  const pubDev = await pubDevVersion(plan.version, fetch);
+  return { outcome: pubDev ? "published" : "staged", verified: { tag, merge, ...record, ...result, pubDev } };
+}
+
 async function main() {
   const env = process.env;
-  const { bindRelease } = await import(env.SDK_PUBLISHER_API);
+  const { bindRelease, requireArtifact } = await import(env.SDK_PUBLISHER_API);
   const release = bindRelease(target);
+  const read = (path) => JSON.parse(readFileSync(path, "utf8"));
   const save = (path, data) => writeFileSync(path, JSON.stringify(data), { flag: "wx" });
+  const output = (key, value) => appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`);
+  const url = `https://github.com/${target.repository}`;
 
   switch (process.argv[2]) {
     case "request": {
@@ -49,8 +98,26 @@ async function main() {
       if (receipt) save("release-receipt.json", receipt);
       break;
     }
+    case "prepare": {
+      const plan = await prepare({ release, requireArtifact, env, candidate: read("candidate/candidate.json") });
+      save("release-plan.json", plan);
+      output("pr", plan.releasePr);
+      appendFileSync(env.GITHUB_STEP_SUMMARY, `${url}/pull/${plan.releasePr}\n`);
+      break;
+    }
+    case "ready":
+      await release.markPrepared(read("release-plan.json"), env.PLAN_ID);
+      break;
+    case "publish": {
+      const { outcome, verified } = await publish({ release, requireArtifact, env });
+      save("verified.json", verified);
+      output("outcome", outcome);
+      const next = outcome === "staged" ? `Approve the pub.dev upload at ${url}/actions/workflows/publish.yml.` : "";
+      appendFileSync(env.GITHUB_STEP_SUMMARY, `${url}/releases/tag/${verified.tag} is ${outcome}. ${next}\n`);
+      break;
+    }
     default:
-      throw new Error("Usage: release.mjs request");
+      throw new Error("Usage: release.mjs request|prepare|ready|publish");
   }
 }
 

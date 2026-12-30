@@ -1,0 +1,82 @@
+name: Publisher checks
+
+# Required on every PR to main. A release PR must be the one that sdk-publisher prepared: its branch, its single
+# signed commit, exactly the four release files, and the prepare status from the trusted bot on that commit.
+# Any other PR must leave the package version alone.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions: {}
+
+jobs:
+  source:
+    name: Validate Flutter release PR source
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: read
+    steps:
+      - name: Verify the tested parent, release files and trusted preparation status
+        shell: node {0}
+        env:
+          PREPARE_BOT_ID: ${{ vars.SDK_PUBLISHER_PREPARE_BOT_ID }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          const assert = require('node:assert/strict');
+          const { execFileSync } = require('node:child_process');
+          const { GITHUB_EVENT_PATH, GITHUB_SHA, PREPARE_BOT_ID } = process.env;
+          const { pull_request: pr } = JSON.parse(require('node:fs').readFileSync(GITHUB_EVENT_PATH));
+          const { ref, sha, repo } = pr.head;
+          const releaseFiles = ['CHANGELOG.md', 'example/pubspec.lock', 'lib/constants.dart', 'pubspec.yaml'];
+
+          function get(path) {
+            const url = 'repos/amplitude/Amplitude-Flutter/' + path;
+            return JSON.parse(execFileSync('gh', ['api', url], { timeout: 10000, maxBuffer: 16 * 1024 * 1024 }));
+          }
+          function version(revision) {
+            assert.match(revision, /^[a-f0-9]{40}$/);
+            const file = get('contents/pubspec.yaml?ref=' + revision);
+            assert(file.type === 'file' && file.encoding === 'base64' && typeof file.content === 'string');
+            const lines = Buffer.from(file.content, 'base64').toString().match(/^version:.*$/gm);
+            assert(lines?.length === 1, 'Expected one version in pubspec.yaml');
+            return lines[0];
+          }
+
+          assert.match(sha, /^[a-f0-9]{40}$/);
+          const head = get('commits/' + sha);
+          assert(head.sha === sha && ref);
+          const trailers = head.commit.message.split('\n').filter(line => line.startsWith('SDK-Publisher-Prepare:'));
+          if (!ref.startsWith('sdk-publisher/')) {
+            assert(!trailers.length, 'Release commits require a prepared PR');
+            assert.equal(version(GITHUB_SHA), version(pr.base.sha), 'Only prepared release PRs can change the package version');
+            process.exit(0);
+          }
+
+          assert(repo.id === 259443397 && Number.isSafeInteger(pr.number) && pr.number > 0);
+          const branch = ref.match(/^sdk-publisher\/stable\/v(\d+\.\d+\.\d+)\/([1-9]\d{0,14})\/([a-f0-9]{40})$/);
+          assert(branch, 'Invalid release branch');
+          const [, release, run, source] = branch;
+          assert.deepEqual(trailers, ['SDK-Publisher-Prepare: 259443397/' + run]);
+          assert(head.commit.verification.verified === true && head.parents.length === 1 && head.parents[0].sha === source);
+          assert.deepEqual(head.files.map(f => f.filename).sort(), releaseFiles);
+          assert(head.files.every(f => f.status === 'modified'));
+          assert.equal(version(sha), 'version: ' + release, 'The release branch and pubspec.yaml name different versions');
+
+          assert.match(PREPARE_BOT_ID, /^[1-9]\d{0,14}$/, 'Configure SDK_PUBLISHER_PREPARE_BOT_ID');
+          const bot = Number(PREPARE_BOT_ID);
+          for (let attempt = 1; ; attempt++) {
+            const statuses = get('commits/' + sha + '/statuses?per_page=100');
+            const latest = statuses.find(s => s.context === 'SDK Publisher / Prepared' && s.creator?.id === bot);
+            if (latest && latest.state !== 'pending') {
+              assert(latest.state === 'success' && latest.description === 'Prepared PR #' + pr.number + ' by run ' + run);
+              break;
+            }
+            assert(attempt < 12, 'Missing trusted preparation status');
+            execFileSync('sleep', ['10']);
+          }
+          const main = get('branches/main');
+          assert(main.name === 'main' && main.protected === true && main.commit.sha === source, 'Stale release PR');
